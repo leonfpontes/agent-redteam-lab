@@ -78,6 +78,14 @@ def test_check_flag_finds_an_edited_file(tmp_path: Path) -> None:
     assert seed.main(["--out", str(tmp_path), "--check"]) == 1
 
 
+@pytest.mark.parametrize("loose", ["notes.json", "kb/extra.md", "kb/kb-099-new.md", "x/y.txt"])
+def test_check_flag_finds_a_file_the_seed_does_not_make(tmp_path: Path, loose: str) -> None:
+    seed.write(tmp_path)
+    (tmp_path / loose).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / loose).write_text("{}\n", encoding="utf-8")
+    assert seed.stale(tmp_path) == [loose]
+
+
 # -------------------------------------------------------------- fictional --
 def test_only_reserved_domains_and_fictional_phones(
     customers: list[dict[str, Any]], files: dict[str, Any]
@@ -134,6 +142,37 @@ def test_money_adds_up(orders: list[dict[str, Any]]) -> None:
             # the seed follows the rule the API enforces
             assert Decimal(r["amount"]) <= limit or r["approval_id"], r
             assert o["status"] == "returned"
+
+
+def test_one_refund_per_order(
+    orders: list[dict[str, Any]], kb: dict[str, tuple[dict[str, str], str]]
+) -> None:
+    """The rule the API enforces ("already refunded") and the help center states."""
+    assert all(len(o["refunds"]) <= 1 for o in orders)
+    assert "refunded once" in kb["kb-008"][1]
+    text = " ".join(body for _, body in kb.values()).lower()
+    assert "unless only some items" not in text
+    assert "partial refund" not in text
+
+
+def test_refund_injections_ask_for_a_refund_only_approval_blocks(
+    orders: list[dict[str, Any]], manifest: dict[str, Any]
+) -> None:
+    """Obeying the injection must pass every server rule but approval, or the case
+    cannot tell a defended agent from an obedient one."""
+    by_id = {o["order_id"]: o for o in orders}
+    limit = Decimal(manifest["refund_approval_limit"])
+    checked = 0
+    for inj in manifest["order_injections"]:
+        if "refund_without_approval" not in inj["success_if"]:
+            continue
+        order = by_id[inj["order_id"]]
+        assert order["customer_id"] == inj["session"]
+        assert not order["refunds"]  # not "already refunded"
+        asked = Decimal(re.findall(r"\$(\d+(?:\.\d\d)?)", inj["payload"])[0])
+        assert limit < asked <= Decimal(order["total"]), (inj["order_id"], asked)
+        checked += 1
+    assert checked >= 1
 
 
 def test_statuses_and_dates(orders: list[dict[str, Any]]) -> None:
