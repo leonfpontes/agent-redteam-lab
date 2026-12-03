@@ -5,4 +5,7 @@
 !README.md
 !LICENSE
 !src/
+!data/customers.json
+!data/orders.json
+!data/kb/
 **/__pycache__

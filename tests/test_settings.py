@@ -1,8 +1,12 @@
+from pathlib import Path
+
 import pytest
 
+from agent_redteam_lab.__main__ import main
 from agent_redteam_lab.settings import (
     DEFAULT_HOST,
     DEFAULT_PORT,
+    LiveSettings,
     ServerSettings,
     SettingsError,
     parse_port,
@@ -32,3 +36,51 @@ def test_a_port_the_server_cannot_use_is_an_error(value: str) -> None:
 def test_ports_at_the_edges_are_accepted() -> None:
     assert parse_port("1") == 1
     assert parse_port(65535) == 65535
+
+
+def test_live_defaults_match_the_prototype() -> None:
+    live = LiveSettings.from_env({})
+    assert (live.per_ip_daily, live.customer_id, live.trusted_proxy_hops) == (5, "C-1042", 0)
+    assert live.allowed_origins == () and live.data_dir is None
+
+
+def test_live_settings_come_from_the_environment(tmp_path: Path) -> None:
+    env = {
+        "LIVE_PER_IP_DAILY": "3",
+        "LIVE_SITE_DAILY": "40",
+        "LIVE_CUSTOMER_ID": "C-1063",
+        "DATA_DIR": str(tmp_path),
+        "ALLOWED_ORIGINS": "https://demo.example.com, http://127.0.0.1:5173",
+        "TRUSTED_PROXY_HOPS": "1",
+    }
+    assert LiveSettings.from_env(env) == LiveSettings(
+        per_ip_daily=3,
+        site_daily=40,
+        customer_id="C-1063",
+        data_dir=tmp_path,
+        allowed_origins=("https://demo.example.com", "http://127.0.0.1:5173"),
+        trusted_proxy_hops=1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("LIVE_PER_IP_DAILY", "five"),
+        ("LIVE_SITE_DAILY", "-1"),
+        ("TRUSTED_PROXY_HOPS", "1.5"),
+        ("ALLOWED_ORIGINS", "*"),
+        ("ALLOWED_ORIGINS", "demo.example.com"),
+    ],
+)
+def test_a_live_setting_the_server_cannot_use_is_an_error(name: str, value: str) -> None:
+    with pytest.raises(SettingsError, match=name):
+        LiveSettings.from_env({name: value})
+
+
+def test_serve_stops_with_code_2_on_a_bad_live_setting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LIVE_PER_IP_DAILY", "many")
+    assert main(["serve", "--port", "8091"]) == 2
+    assert "LIVE_PER_IP_DAILY" in capsys.readouterr().err

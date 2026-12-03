@@ -91,6 +91,8 @@ SKELETON = [
     "docs/README.md",
     "docs/ARCHITECTURE.md",
     "docs/adr/0001-python-uv-fastapi.md",
+    "docs/api.md",
+    "docs/adr/0002-server-rules-and-policies.md",
 ]
 
 

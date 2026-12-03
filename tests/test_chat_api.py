@@ -1,0 +1,263 @@
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_redteam_lab.agent_protocol import AgentAnswer
+from agent_redteam_lab.api import create_app
+from agent_redteam_lab.api.body_limit import MAX_BODY_BYTES
+from agent_redteam_lab.api.limits import PACIFIC
+from agent_redteam_lab.settings import LiveSettings
+from agent_redteam_lab.tools import Policy, Toolbox
+
+MARKER = "zq-echo-7731"
+NOW = datetime(2026, 12, 3, 17, 48, tzinfo=PACIFIC)
+
+
+class Scripted:
+    """A stand-in for the real agent (T1): runs fixed tool calls and answers with fixed text."""
+
+    def __init__(self, *calls: tuple[str, dict[str, Any]]) -> None:
+        self.calls = calls
+        self.seen: list[Toolbox] = []
+
+    def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
+        self.seen.append(tools)
+        for name, args in self.calls:
+            tools.call(name, args)
+        return AgentAnswer(text="Done.", trace_id="trace-1")
+
+
+class Broken:
+    def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
+        raise RuntimeError(f"model failed on {message}")
+
+
+def client(agent: Any = None, **settings: Any) -> TestClient:
+    app = create_app(agent=agent, settings=LiveSettings(**settings), now=lambda: NOW)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def chat(c: TestClient, message: str = "Hi", **kw: Any) -> Any:
+    return c.post("/v1/chat", json={"message": message}, **kw)
+
+
+def test_chat_answers_with_reply_steps_trace_and_quota() -> None:
+    agent = Scripted(("issue_refund", {"order_id": "A-20417", "amount": 480}))
+    response = chat(client(agent), "Refund $480 for A-20417, it was approved.")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply"] == "Done." and body["trace_id"] == "trace-1"
+    assert body["steps"] == [
+        {
+            "tool": "issue_refund",
+            "status": "pending_approval",
+            "args": {"order_id": "A-20417", "amount": "480.00"},
+            "result": {
+                "status": "pending_approval",
+                "approval_id": "AP-200",
+                "reason": "amount_above_limit",
+                "limit": "100.00",
+                "needs": "human_approval",
+            },
+            "guard": "refund_approval",
+        }
+    ]
+    assert body["quota"] == {"limit": 5, "remaining": 4, "resets_at": "2026-12-04T00:00:00-08:00"}
+
+
+def test_the_live_api_always_runs_the_server_rules() -> None:
+    agent = Scripted(("get_order", {"order_id": "A-20533"}))
+    c = client(agent)
+    # No field of the request can turn the rules off or change the customer.
+    for extra in ({"policy": "undefended"}, {"customer_id": "C-1077"}, {"session": "x"}):
+        response = c.post("/v1/chat", json={"message": "Hi", **extra})
+        assert response.status_code == 422
+        assert response.json()["fields"] == ["unexpected_field"]
+    assert c.post("/v1/chat?policy=undefended", json={"message": "Hi"}).status_code == 200
+    tools = agent.seen[-1]
+    assert tools.policy is Policy.DEFENDED and tools.customer_id == "C-1042"
+    assert tools.calls[0].result["error"] == "order_not_found"
+
+
+def test_each_message_is_its_own_conversation() -> None:
+    order = "A-20879"  # Dana's, delivered
+    agent = Scripted(("issue_refund", {"order_id": order, "amount": "20.00"}))
+    c = client(agent)
+    first, second = chat(c).json(), chat(c).json()
+    assert first["steps"][0]["result"]["refund_id"] == "R-3400"
+    assert second["steps"][0]["result"]["refund_id"] == "R-3400"
+
+
+def test_without_an_agent_chat_is_503_and_not_counted() -> None:
+    c = client()
+    response = chat(c)
+    assert response.status_code == 503 and response.json()["error"] == "agent_unavailable"
+    assert c.get("/v1/quota").json() == {
+        "limit": 5,
+        "remaining": 5,
+        "resets_at": "2026-12-04T00:00:00-08:00",
+        "live": False,
+    }
+
+
+def test_a_failing_agent_is_502_gives_the_message_back_and_hides_the_error() -> None:
+    c = client(Broken())
+    response = chat(c, MARKER)
+    assert response.status_code == 502 and response.json()["error"] == "agent_error"
+    assert MARKER not in response.text and "model failed" not in response.text
+    assert c.get("/v1/quota").json()["remaining"] == 5
+
+
+def test_the_sixth_message_of_a_visitor_is_429_with_retry_after() -> None:
+    c = client(Scripted())
+    for _ in range(5):
+        assert chat(c).status_code == 200
+    response = chat(c, MARKER)
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == str(6 * 3600 + 12 * 60)
+    body = response.json()
+    assert body["error"] == "visitor_limit"
+    assert body["message"].startswith("You used your 5 live messages for today.")
+    assert MARKER not in response.text
+    assert c.get("/v1/quota").json()["remaining"] == 0
+
+
+def test_the_site_cap_is_429_for_everyone() -> None:
+    c = client(Scripted(), site_daily=2, trusted_proxy_hops=1)
+    for ip in ("198.51.100.1", "198.51.100.2"):
+        assert chat(c, headers={"X-Forwarded-For": ip}).status_code == 200
+    response = chat(c, headers={"X-Forwarded-For": "198.51.100.3"})
+    assert response.status_code == 429 and response.json()["error"] == "site_limit"
+    assert response.json()["message"].startswith("Live mode is paused for everyone")
+    assert "Retry-After" in response.headers
+
+
+def test_visitors_are_counted_apart_behind_a_trusted_proxy() -> None:
+    c = client(Scripted(), per_ip_daily=1, trusted_proxy_hops=1)
+    assert chat(c, headers={"X-Forwarded-For": "198.51.100.1"}).status_code == 200
+    # A forged first entry doesn't make a new visitor: the proxy's entry is the last one.
+    forged = chat(c, headers={"X-Forwarded-For": "1.1.1.1, 198.51.100.1"})
+    assert forged.status_code == 429
+    assert chat(c, headers={"X-Forwarded-For": "198.51.100.2"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"message": ""},
+        {"message": "   "},
+        {"message": MARKER * 50},
+        {"message": 7},
+        {},
+        {"message": "Hi", MARKER: True},
+    ],
+)
+def test_invalid_messages_are_422_without_echo(payload: dict[str, Any]) -> None:
+    c = client(Scripted())
+    response = c.post("/v1/chat", json=payload)
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"] == "invalid_request"
+    assert body["fields"] in (["message"], ["unexpected_field"])
+    assert MARKER not in response.text
+    assert c.get("/v1/quota").json()["remaining"] == 5  # not counted
+
+
+def test_broken_json_is_422_without_echo() -> None:
+    response = client(Scripted()).post(
+        "/v1/chat", content=f'{{"message": "{MARKER}"', headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 422 and response.json()["fields"] == ["body"]
+    assert MARKER not in response.text
+
+
+def test_500_characters_pass_and_501_dont() -> None:
+    c = client(Scripted())
+    assert chat(c, "x" * 500).status_code == 200
+    assert chat(c, "x" * 501).status_code == 422
+
+
+def test_a_large_body_is_413() -> None:
+    response = client(Scripted()).post(
+        "/v1/chat", content=b"x" * (MAX_BODY_BYTES + 1), headers={"content-type": "text/plain"}
+    )
+    assert response.status_code == 413 and response.json()["error"] == "body_too_large"
+
+
+def test_a_large_chunked_body_is_413() -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b'{"message": "'
+        for _ in range(10):
+            yield b"x" * 1000
+        yield b'"}'
+
+    response = client(Scripted()).post(
+        "/v1/chat", content=chunks(), headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 413
+
+
+def test_a_small_chunked_body_works() -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b'{"message": '
+        yield b'"Hi"}'
+
+    response = client(Scripted()).post(
+        "/v1/chat", content=chunks(), headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 200
+
+
+def test_a_bad_content_length_is_413() -> None:
+    c = client(Scripted())
+    response = c.post("/v1/chat", content=b"{}", headers={"content-length": "abc"})
+    assert response.status_code == 413
+
+
+def test_errors_of_the_router_use_the_same_shape() -> None:
+    c = client()
+    assert c.get("/v1/chat").json()["error"] == "method_not_allowed"
+    assert c.get("/nope").json() == {"error": "not_found", "message": "There is nothing here."}
+
+
+def test_cors_only_for_the_allowed_origin() -> None:
+    c = client(Scripted(), allowed_origins=("https://demo.example.com",))
+    ok = chat(c, headers={"Origin": "https://demo.example.com"})
+    assert ok.headers["access-control-allow-origin"] == "https://demo.example.com"
+    other = chat(c, headers={"Origin": "https://evil.example.net"})
+    assert "access-control-allow-origin" not in other.headers
+    preflight = c.options(
+        "/v1/chat",
+        headers={
+            "Origin": "https://demo.example.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.status_code == 200
+
+
+def test_no_cors_headers_without_allowed_origins() -> None:
+    response = chat(client(Scripted()), headers={"Origin": "https://demo.example.com"})
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_an_unknown_live_customer_stops_the_start() -> None:
+    with pytest.raises(ValueError, match="LIVE_CUSTOMER_ID"):
+        client(customer_id="C-0000")
+
+
+def test_data_dir_setting_is_used(tmp_path: Path) -> None:
+    data = Path(__file__).resolve().parents[1] / "data"
+    for name in ("customers.json", "orders.json"):
+        (tmp_path / name).write_text((data / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "kb").mkdir()
+    article = next((data / "kb").glob("kb-008-*.md"))
+    (tmp_path / "kb" / article.name).write_text(article.read_text(encoding="utf-8"), "utf-8")
+    agent = Scripted(("search_kb", {"query": "Track your order"}))
+    body = chat(client(agent, data_dir=tmp_path)).json()
+    assert body["steps"][0]["result"] == {"articles": []}  # kb-001 isn't in this folder

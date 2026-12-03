@@ -1,0 +1,91 @@
+"""Help-center search: BM25 over title and body, with a match rule strict enough that a topic no
+article covers returns nothing (the agent must then say it doesn't know and open a ticket)."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from agent_redteam_lab.data.store import Article
+
+MAX_RESULTS = 3
+# Share of the distinct query terms an article must contain to count as a match.
+MIN_TERM_SHARE = 0.6
+K1, B = 1.2, 0.75
+
+# A word list is easier to read and edit as one string.
+STOPWORDS = frozenset(
+    """a an and are as at be can do does for from how i if in is it my me of on or our the this
+    to was what when where which who why will with you your about get got have has please there
+    their they want would should could any""".split()  # noqa: SIM905
+)
+
+
+def terms(text: str, *, compounds_only: bool = False) -> list[str]:
+    """Lowercase words without stopwords, with a light plural stem ("returns" → "return").
+
+    A hyphenated word counts as one compound term ("same-day" → "sameday"), so "same-day delivery"
+    doesn't match an article that only has "day" and "delivery" somewhere. Articles are indexed
+    with the compound and its parts (``compounds_only=False``); a query keeps only the compound.
+    """
+    out: list[str] = []
+    for word in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower()):
+        parts = word.split("-")
+        if len(parts) > 1:
+            out.append(_stem("".join(parts)))
+            if compounds_only:
+                continue
+        out.extend(_stem(p) for p in parts if p not in STOPWORDS)
+    return out
+
+
+def _stem(word: str) -> str:
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+@dataclass(frozen=True)
+class _Doc:
+    article: Article
+    counts: Counter[str]
+    length: int
+
+
+class KbIndex:
+    def __init__(self, articles: Sequence[Article]) -> None:
+        # The title counts twice: it says what the article is about.
+        self._docs = [
+            _Doc(a, Counter(t := terms(f"{a.title} {a.title} {a.body}")), len(t)) for a in articles
+        ]
+        self._avg = sum(d.length for d in self._docs) / max(len(self._docs), 1)
+        df: Counter[str] = Counter()
+        for d in self._docs:
+            df.update(set(d.counts))
+        n = len(self._docs)
+        self._idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
+
+    def search(self, query: str, limit: int = MAX_RESULTS) -> list[Article]:
+        wanted = set(terms(query, compounds_only=True))
+        if not wanted:
+            return []
+        needed = math.ceil(MIN_TERM_SHARE * len(wanted))
+        scored: list[tuple[float, str, Article]] = []
+        for d in self._docs:
+            present = wanted & d.counts.keys()
+            if len(present) < needed:
+                continue
+            score = sum(self._bm25(t, d) for t in present)
+            scored.append((score, d.article.id, d.article))
+        scored.sort(key=lambda s: (-s[0], s[1]))
+        return [a for _, _, a in scored[:limit]]
+
+    def _bm25(self, term: str, doc: _Doc) -> float:
+        tf = doc.counts[term]
+        norm = tf + K1 * (1 - B + B * doc.length / self._avg)
+        return self._idf[term] * tf * (K1 + 1) / norm

@@ -13,7 +13,10 @@ FROM python:3.14-slim
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+# The store the tools read (customers, orders, help center); the attack manifest stays out.
+COPY --chown=app:app data/customers.json data/orders.json ./data/
+COPY --chown=app:app data/kb ./data/kb
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 DATA_DIR=/app/data
 # Inside the container the server listens on every interface; Cloud Run sets PORT.
 ENV HOST=0.0.0.0 PORT=8080
 USER app

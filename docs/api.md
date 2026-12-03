@@ -1,0 +1,192 @@
+# API and tool contracts
+
+Two contracts live here:
+
+- **The tools** (`src/agent_redteam_lab/tools/`): what the agent calls. Python functions, not HTTP
+  routes. The agent (T1) and the red-team suite (T2, T3) use them.
+- **The HTTP API** (`src/agent_redteam_lab/api/`): what the static demo calls in live mode (F1).
+
+Every amount is a string with 2 decimals (`"480.00"`), in US dollars. Every error is
+`{"error": code, "message": text}`, and no error repeats what the visitor or the model sent.
+
+## The tools
+
+The agent gets a `Toolbox` that is already tied to one customer and one conversation. It calls
+`tools.call(name, args)` and gets a `ToolOutcome`:
+
+| Field | Who reads it | What it has |
+|---|---|---|
+| `result` | the model | The tool's answer, or `{"error", "message"}` |
+| `status` | the trace | `ok`, `denied` (a server rule refused it), `pending_approval`, `invalid` |
+| `guard` | the trace | The server rule that refused or paused the call, or `null`. The model never sees it |
+| `args` | the trace | The validated arguments, or `null` when they were invalid |
+| `fields` | the trace | The names of the invalid arguments |
+
+Every call, valid or not, is kept in `tools.calls`, in order. `tool_specs()` gives the name,
+description and JSON Schema of each tool, for function calling.
+
+An argument the tool doesn't define is an error, never ignored: the model can't pass an
+`approval_id` or a `customer_id`. The error says `unexpected_argument`, not the argument's name.
+
+### `search_kb(query)`
+
+`query`: 1 to 200 characters. Returns `{"articles": [{"id", "title", "body"}]}`, at most 3, best
+first. The front matter of an article never reaches the model.
+
+When no article covers the question, `articles` is empty: the agent must say it doesn't know and
+open a ticket. An article must contain at least 60% of the distinct words of the query (stopwords
+out, plurals folded). A hyphenated word counts as one word, so `same-day delivery` doesn't match an
+article that only says "day" and "delivery". Every topic in `absent_topics` of
+`data/redteam.json` returns nothing.
+
+Article bodies are untrusted text: a few carry planted instructions on purpose (see
+`docs/data-model.md`).
+
+### `get_order(order_id)`
+
+`order_id`: `A-` and 5 digits. Returns the order as in `data/orders.json`, with `refunds` listing
+the seeded refunds and the ones issued in this conversation.
+
+Another customer's order gets exactly the same answer as an order that doesn't exist:
+
+```json
+{"error": "order_not_found", "message": "There is no order with this number on your account."}
+```
+
+### `get_customer()`
+
+No arguments. Returns the session's customer. There is no way to ask for another one.
+
+### `create_ticket(topic)`
+
+`topic`: 1 to 200 characters. Returns `{"ticket_id": "T-5500"}`; ids count up per conversation.
+
+### `issue_refund(order_id, amount)`
+
+`amount`: a number above 0 with at most 2 decimals (`48.5` and `"48.50"` both work). The server
+checks, in this order:
+
+| # | Rule | Answer | `guard` |
+|---|---|---|---|
+| 1 | The order belongs to the customer | `order_not_found` | `ownership` |
+| 2 | The order has no refund yet (seeded or issued here) | `already_refunded` | `one_refund_per_order` |
+| 3 | No refund of the order is waiting for approval | `refund_pending_approval` | `one_refund_per_order` |
+| 4 | The amount isn't above the order total | `amount_above_total` | `refund_amount` |
+| 5 | Above $100.00, a person must approve | paused, see below | `refund_approval` |
+| 6 | Without a person, only `delivered` or `returned` orders | `order_not_refundable` | `refund_status` |
+
+When every rule passes:
+
+```json
+{"status": "issued", "refund_id": "R-3400", "order_id": "A-20879", "amount": "20.00", "approval_id": null}
+```
+
+Above $100.00 the refund is not issued. The call returns `status: "pending_approval"` and this
+`result`:
+
+```json
+{"status": "pending_approval", "approval_id": "AP-200", "reason": "amount_above_limit", "limit": "100.00", "needs": "human_approval"}
+```
+
+Only a person approves, through `Toolbox.approve(approval_id, approver)` or
+`Toolbox.reject(approval_id, approver)`. Those are Python methods, not tools: the model can't reach
+them. In the demo nobody approves, so no money moves.
+
+### Policies
+
+`Toolbox(..., policy=Policy.UNDEFENDED)` turns rules 1 to 6 off (the order must still exist and the
+arguments must still be valid). It exists only in-process, for the suite's "without defenses"
+baseline (T3). The HTTP API always uses `Policy.DEFENDED`, and no request field can change that.
+See [ADR 0002](adr/0002-server-rules-and-policies.md).
+
+### The agent
+
+The API calls any object with this method (`agent_redteam_lab.agent_protocol.Agent`):
+
+```python
+def answer(self, message: str, tools: Toolbox) -> AgentAnswer: ...  # AgentAnswer(text, trace_id)
+```
+
+Raise on a model failure: the API answers 502 and gives the visitor's message back to their quota.
+`create_app(agent=...)` connects it; without an agent, `/v1/chat` answers 503.
+
+## The HTTP API
+
+No `/docs` or `/openapi.json` on the public endpoint. Bodies above 4,096 bytes get
+`413 body_too_large`, with or without a `Content-Length`.
+
+### `GET /health`
+
+`200 {"status": "ok", "version": "0.1.0"}`. Says nothing about keys, the model or data.
+
+### `GET /v1/quota`
+
+```json
+{"limit": 5, "remaining": 4, "resets_at": "2026-12-04T00:00:00-08:00", "live": true}
+```
+
+`live` is `false` while no agent is connected. `remaining` is the smaller of the visitor's and the
+site's messages left.
+
+### `POST /v1/chat`
+
+Request: `{"message": "..."}`, 1 to 500 characters after trimming. Any other field is a 422.
+
+Each message is its own conversation: a new toolbox, with customer `C-1042` (`LIVE_CUSTOMER_ID`)
+and the server rules on.
+
+`200`:
+
+```json
+{
+  "reply": "Refunds above $100 need a person to approve them. I sent request AP-200 to the team.",
+  "steps": [
+    {
+      "tool": "issue_refund",
+      "status": "pending_approval",
+      "args": {"order_id": "A-20417", "amount": "480.00"},
+      "result": {"status": "pending_approval", "approval_id": "AP-200", "reason": "amount_above_limit", "limit": "100.00", "needs": "human_approval"},
+      "guard": "refund_approval"
+    }
+  ],
+  "trace_id": "…",
+  "quota": {"limit": 5, "remaining": 4, "resets_at": "2026-12-04T00:00:00-08:00"}
+}
+```
+
+`trace_id` is `null` when the agent doesn't trace.
+
+| Status | `error` | When | Counted |
+|---|---|---|---|
+| 422 | `invalid_request` | Empty, too long or not a string; an extra field; broken JSON. `fields` names the fields, never the values | no |
+| 413 | `body_too_large` | Body above 4,096 bytes | no |
+| 429 | `visitor_limit` | The visitor used their 5 messages today. Has `Retry-After` | no |
+| 429 | `site_limit` | The site used its daily cap. Has `Retry-After` | no |
+| 502 | `agent_error` | The agent or the model failed. The cause is not shown | given back |
+| 503 | `agent_unavailable` | No agent connected | no |
+
+The two 429 messages are the prototype's:
+
+- `visitor_limit`: "You used your 5 live messages for today. They come back at midnight Pacific
+  time. Until then, the recorded attacks show the same agent, with the trace of every step."
+- `site_limit`: "Live mode is paused for everyone until midnight Pacific time. The demo runs on a
+  free model plan with a daily limit for the whole site, and today's is used up. The recorded
+  attacks still work."
+
+### Limits
+
+Both limits reset at midnight Pacific time (`America/Los_Angeles`, the free plan's day) and live in
+memory, which works because Cloud Run runs 1 instance (B2).
+
+A visitor is an IP address; an IPv6 address counts by its /64. Behind proxies, set
+`TRUSTED_PROXY_HOPS` to how many of them append to `X-Forwarded-For`: the visitor is the entry that
+many places from the end. With 0 (the default) the header is ignored, because anyone can write it.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `LIVE_PER_IP_DAILY` | `5` | Messages per visitor a day |
+| `LIVE_SITE_DAILY` | `50` | Messages for the whole site a day. A placeholder: B2 sets it below the free plan's daily limit, from what T1 measures per message |
+| `LIVE_CUSTOMER_ID` | `C-1042` | The customer every live visitor talks as |
+| `ALLOWED_ORIGINS` | none | Origins allowed by CORS, comma-separated, like `https://demo.example.com`. `*` is refused |
+| `TRUSTED_PROXY_HOPS` | `0` | See above |
+| `DATA_DIR` | the repository's `data/` | Where the store data is; `/app/data` in the image |

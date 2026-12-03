@@ -12,8 +12,8 @@ flowchart LR
   demo[Static demo] -.recorded runs.-> suite
 ```
 
-Today only the skeleton exists: the app and `GET /health`. Each folder below is created by the story
-that owns it.
+Today the API, the 5 tools with their server rules, and the store data exist; the agent comes in T1.
+Each folder below is created by the story that owns it.
 
 | Folder | What it has | Story |
 |---|---|---|
@@ -29,6 +29,9 @@ that owns it.
 | `tests/` | Tests, plus `test_repo.py`, the repository guards | all |
 
 ## Contracts
+
+The tools, the agent interface and the HTTP API are in [api.md](api.md). Why the rules live in
+the tools: [ADR 0002](adr/0002-server-rules-and-policies.md).
 
 - `GET /health` → `200 {"status": "ok", "version": "0.1.0"}`, with the package version. It never reports keys,
   the model or data.

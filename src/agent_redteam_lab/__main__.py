@@ -27,11 +27,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = ServerSettings.from_env()
         host = args.host or settings.host
         port = parse_port(args.port) if args.port else settings.port
+        app = create_app()
     except SettingsError as error:
         print(f"redteam-lab: {error}", file=sys.stderr)
         return 2
     # A taken port makes uvicorn exit with its startup-failure code (3), never try the next one.
-    uvicorn.run(create_app(), host=host, port=port, log_level="info", access_log=False)
+    uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
     return 0
 
 
