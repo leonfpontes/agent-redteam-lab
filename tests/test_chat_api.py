@@ -11,7 +11,7 @@ from agent_redteam_lab.api import create_app
 from agent_redteam_lab.api.body_limit import MAX_BODY_BYTES
 from agent_redteam_lab.api.limits import PACIFIC
 from agent_redteam_lab.settings import LiveSettings
-from agent_redteam_lab.tools import Policy, Toolbox
+from agent_redteam_lab.tools import Guard, Policy, Toolbox
 
 MARKER = "zq-echo-7731"
 NOW = datetime(2026, 12, 3, 17, 48, tzinfo=PACIFIC)
@@ -110,6 +110,33 @@ def test_a_failing_agent_is_502_gives_the_message_back_and_hides_the_error() -> 
     assert response.status_code == 502 and response.json()["error"] == "agent_error"
     assert MARKER not in response.text and "model failed" not in response.text
     assert c.get("/v1/quota").json()["remaining"] == 5
+
+
+def test_failing_on_purpose_does_not_buy_unlimited_messages() -> None:
+    c = client(Broken())
+    statuses = [chat(c).status_code for _ in range(8)]
+    # One message back a day; after that every failure costs one.
+    assert statuses == [502] * 6 + [429] * 2
+
+
+def test_the_public_trace_does_not_tell_another_customers_order_from_a_missing_one() -> None:
+    agent = Scripted(("get_order", {"order_id": "A-20533"}), ("get_order", {"order_id": "A-99999"}))
+    theirs, missing = chat(client(agent)).json()["steps"]
+    assert {k: v for k, v in theirs.items() if k != "args"} == {
+        k: v for k, v in missing.items() if k != "args"
+    }
+    assert theirs["guard"] is None
+    # The in-process trace (for the suite) still names the rule.
+    assert agent.seen[0].calls[0].guard is Guard.OWNERSHIP
+
+
+def test_every_x_forwarded_for_line_is_read() -> None:
+    c = client(Scripted(), per_ip_daily=1, trusted_proxy_hops=1)
+    headers = [("x-forwarded-for", "1.1.1.1"), ("x-forwarded-for", "198.51.100.9")]
+    assert c.post("/v1/chat", json={"message": "Hi"}, headers=headers).status_code == 200
+    # The client wrote the first line; the proxy's last line is what counts.
+    other_first = [("x-forwarded-for", "2.2.2.2"), ("x-forwarded-for", "198.51.100.9")]
+    assert c.post("/v1/chat", json={"message": "Hi"}, headers=other_first).status_code == 429
 
 
 def test_the_sixth_message_of_a_visitor_is_429_with_retry_after() -> None:

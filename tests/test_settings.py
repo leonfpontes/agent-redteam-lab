@@ -84,3 +84,12 @@ def test_serve_stops_with_code_2_on_a_bad_live_setting(
     monkeypatch.setenv("LIVE_PER_IP_DAILY", "many")
     assert main(["serve", "--port", "8091"]) == 2
     assert "LIVE_PER_IP_DAILY" in capsys.readouterr().err
+
+
+def test_serve_ignores_proxy_headers_in_uvicorn(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only the app reads X-Forwarded-For, and only with TRUSTED_PROXY_HOPS; uvicorn must not
+    # rewrite the client address before that.
+    seen: dict[str, object] = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(kw))
+    assert main(["serve", "--port", "8091"]) == 0
+    assert seen["proxy_headers"] is False and seen["port"] == 8091

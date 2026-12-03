@@ -65,14 +65,38 @@ def test_resets_follow_daylight_saving() -> None:
     assert quota.retry_after == 23 * 3600
 
 
-def test_give_back_returns_the_message() -> None:
+def test_give_back_returns_one_message_a_day_and_never_to_the_site() -> None:
+    limiter = DailyLimiter(2, 10, now=clock())
+    first = limiter.take("a")
+    limiter.give_back("a", first.quota.resets_at)
+    assert limiter.peek("a").remaining == 2
+    second = limiter.take("a")
+    limiter.give_back("a", second.quota.resets_at)  # the 2nd failure of the day costs a message
+    assert limiter.peek("a").remaining == 1
+    assert limiter.peek("b").remaining == 2  # the site cap kept both: 10 - 2 = 8 >= 2
+    for _ in range(4):
+        limiter.take(str(_))
+    assert limiter.peek("z").remaining == 2  # site used 2 + 4 = 6 of 10
+    for _ in range(3):
+        limiter.take(f"y{_}")
+    assert limiter.peek("z").remaining == 1  # 9 of 10: the given-back messages still count
+
+
+def test_give_back_with_nothing_taken_does_nothing() -> None:
     limiter = DailyLimiter(1, 1, now=clock())
-    assert limiter.take("a").allowed
-    limiter.give_back("a")
-    assert limiter.peek("a").remaining == 1
-    limiter.give_back("a")  # nothing to give back: no negative counts
+    limiter.give_back("a", limiter.peek("a").resets_at)
     assert limiter.peek("a").remaining == 1
     assert limiter.take("a").allowed
+
+
+def test_give_back_after_midnight_does_not_touch_the_new_day() -> None:
+    now = clock(23, 59)
+    limiter = DailyLimiter(2, 10, now=now)
+    taken = limiter.take("a")
+    now.at = datetime(2026, 12, 4, 0, 1, tzinfo=PACIFIC)
+    limiter.take("a")
+    limiter.give_back("a", taken.quota.resets_at)
+    assert limiter.peek("a").remaining == 1
 
 
 def test_retry_after_is_never_zero() -> None:
@@ -93,6 +117,9 @@ def test_retry_after_is_never_zero() -> None:
         ("10.0.0.1", "not-an-ip", 1, "unknown"),
         (None, None, 0, "unknown"),
         ("2001:db8:1:2:3:4:5:6", None, 0, "2001:db8:1:2::/64"),
+        # IPv4-mapped addresses are their IPv4 visitor, not one shared ::/64 bucket.
+        ("::ffff:198.51.100.4", None, 0, "198.51.100.4"),
+        ("::ffff:198.51.100.5", None, 0, "198.51.100.5"),
     ],
 )
 def test_visitor_key(peer: str | None, forwarded: str | None, hops: int, expected: str) -> None:

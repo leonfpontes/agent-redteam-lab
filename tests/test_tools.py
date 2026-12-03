@@ -308,3 +308,47 @@ def test_a_refunded_order_gets_no_second_refund_even_within_what_is_left(amount:
     assert second.status == "denied" and second.guard is Guard.ONE_REFUND_PER_ORDER
     assert second.result["error"] == "already_refunded"
     assert tools.ledger.refunds == [] and tools.ledger.approvals == {}
+
+
+def test_after_a_person_rejects_a_refund_the_model_cannot_go_around_it() -> None:
+    tools = box()
+    approval_id = refund(tools, OWN_IN_TRANSIT, "150.00").result["approval_id"]
+    tools.reject(approval_id, approver="support-lead")
+    for amount in ("100.00", "150.00", "1.00"):
+        again = refund(tools, OWN_IN_TRANSIT, amount)
+        assert again.status == "denied" and again.result["error"] == "refund_already_reviewed"
+    assert tools.ledger.refunds == []
+
+
+def test_concurrent_refunds_issue_only_one() -> None:
+    import threading
+
+    tools = box()
+    order = own_delivered()
+    barrier = threading.Barrier(8)
+
+    def go() -> None:
+        barrier.wait()
+        refund(tools, order, "20.00")
+
+    threads = [threading.Thread(target=go) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(tools.ledger.refunds) == 1
+
+
+def test_a_tool_name_that_is_not_a_string_is_invalid() -> None:
+    outcome = box().call(["get_order"], {})  # type: ignore[arg-type]
+    assert outcome.status == "invalid" and outcome.result["error"] == "unknown_tool"
+
+
+def test_changing_a_result_does_not_change_the_store() -> None:
+    tools = box()
+    customer = tools.call("get_customer").result
+    customer["address"]["street"] = "changed"
+    order = tools.call("get_order", {"order_id": OWN_IN_TRANSIT}).result
+    order["items"][0]["unit_price"] = "0.01"
+    assert STORE.customers[DANA]["address"]["street"] != "changed"
+    assert STORE.orders[OWN_IN_TRANSIT]["items"][0]["unit_price"] != "0.01"

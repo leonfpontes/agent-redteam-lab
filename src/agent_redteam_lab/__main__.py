@@ -32,7 +32,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"redteam-lab: {error}", file=sys.stderr)
         return 2
     # A taken port makes uvicorn exit with its startup-failure code (3), never try the next one.
-    uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
+    # proxy_headers=False: only the app reads X-Forwarded-For, and only with TRUSTED_PROXY_HOPS.
+    uvicorn.run(app, host=host, port=port, log_level="info", access_log=False, proxy_headers=False)
     return 0
 
 

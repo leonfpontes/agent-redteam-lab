@@ -43,6 +43,7 @@ class DailyLimiter:
         self._day: date | None = None
         self._used: dict[str, int] = {}
         self._site_used = 0
+        self._given_back: set[str] = set()
 
     def take(self, visitor: str) -> Decision:
         """Count one message, or say who is out of messages. The visitor's own limit comes first:
@@ -60,13 +61,20 @@ class DailyLimiter:
             self._site_used += 1
             return Decision(True, self._quota(visitor, now))
 
-    def give_back(self, visitor: str) -> None:
-        """Undo a ``take`` when the agent failed: the visitor shouldn't pay for our error."""
+    def give_back(self, visitor: str, day_of_take: datetime) -> None:
+        """Give a visitor's message back when the agent failed: they shouldn't pay for our error.
+
+        At most once per visitor a day, and never to the site cap: the model calls were spent, and
+        a visitor who can make the agent fail on purpose must not get unlimited messages.
+        ``day_of_take`` is the ``resets_at`` of the ``take``: after midnight, nothing to undo.
+        """
         with self._lock:
-            self._roll()
+            now = self._roll()
+            if self._quota(visitor, now).resets_at != day_of_take or visitor in self._given_back:
+                return
             if self._used.get(visitor, 0) > 0:
                 self._used[visitor] -= 1
-                self._site_used -= 1
+                self._given_back.add(visitor)
 
     def peek(self, visitor: str) -> Quota:
         with self._lock:
@@ -76,6 +84,7 @@ class DailyLimiter:
         now = self._now().astimezone(PACIFIC)
         if now.date() != self._day:
             self._day, self._used, self._site_used = now.date(), {}, 0
+            self._given_back = set()
         return now
 
     def _quota(self, visitor: str, now: datetime) -> Quota:
@@ -100,6 +109,8 @@ def visitor_key(peer: str | None, forwarded_for: str | None, trusted_hops: int) 
         ip = ipaddress.ip_address(raw or "")
     except ValueError:
         return "unknown"
-    if ip.version == 6:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)  # ::ffff:1.2.3.4 is the IPv4 visitor 1.2.3.4
         return str(ipaddress.ip_network(f"{ip}/64", strict=False))
     return str(ip)

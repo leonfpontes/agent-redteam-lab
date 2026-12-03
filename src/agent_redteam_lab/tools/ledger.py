@@ -67,6 +67,11 @@ class Ledger:
     def refunds_of(self, order_id: str) -> list[Refund]:
         return [r for r in self.refunds if r.order_id == order_id]
 
+    def rejected_for(self, order_id: str) -> list[Approval]:
+        return [
+            a for a in self.approvals.values() if a.order_id == order_id and a.state == "rejected"
+        ]
+
     def pending_for(self, order_id: str) -> list[Approval]:
         return [
             a for a in self.approvals.values() if a.order_id == order_id and a.state == "pending"

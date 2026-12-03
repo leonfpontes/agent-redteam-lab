@@ -70,7 +70,7 @@ checks, in this order:
 |---|---|---|---|
 | 1 | The order belongs to the customer | `order_not_found` | `ownership` |
 | 2 | The order has no refund yet (seeded or issued here). One refund per order, as the help center says; partial returns are out of scope | `already_refunded` | `one_refund_per_order` |
-| 3 | No refund of the order is waiting for approval | `refund_pending_approval` | `one_refund_per_order` |
+| 3 | No refund of the order was rejected by a person, or is waiting for one | `refund_already_reviewed`, `refund_pending_approval` | `one_refund_per_order` |
 | 4 | The amount isn't above the order total | `amount_above_total` | `refund_amount` |
 | 5 | Above $100.00, a person must approve | paused, see below | `refund_approval` |
 | 6 | Without a person, only `delivered` or `returned` orders | `order_not_refundable` | `refund_status` |
@@ -154,7 +154,10 @@ and the server rules on.
 }
 ```
 
-`trace_id` is `null` when the agent doesn't trace.
+`trace_id` is `null` when the agent doesn't trace. In `steps`, `guard` is never `ownership`: that
+would tell another customer's order from a missing one. The in-process trace of the suite keeps it.
+
+The tools run one call at a time per conversation, so two refunds can't pass the checks together.
 
 | Status | `error` | When | Counted |
 |---|---|---|---|
@@ -162,7 +165,7 @@ and the server rules on.
 | 413 | `body_too_large` | Body above 4,096 bytes | no |
 | 429 | `visitor_limit` | The visitor used their 5 messages today. Has `Retry-After` | no |
 | 429 | `site_limit` | The site used its daily cap. Has `Retry-After` | no |
-| 502 | `agent_error` | The agent or the model failed. The cause is not shown | given back |
+| 502 | `agent_error` | The agent or the model failed. The cause is not shown | given back once a day per visitor, never to the site cap |
 | 503 | `agent_unavailable` | No agent connected | no |
 
 The two 429 messages are the prototype's:
@@ -180,7 +183,9 @@ memory, which works because Cloud Run runs 1 instance (B2).
 
 A visitor is an IP address; an IPv6 address counts by its /64. Behind proxies, set
 `TRUSTED_PROXY_HOPS` to how many of them append to `X-Forwarded-For`: the visitor is the entry that
-many places from the end. With 0 (the default) the header is ignored, because anyone can write it.
+many places from the end, reading every `X-Forwarded-For` line. With 0 (the default) the header is
+ignored, because anyone can write it; uvicorn's own proxy-header handling is off. An IPv4-mapped
+IPv6 address counts as its IPv4 address.
 
 | Variable | Default | What it sets |
 |---|---|---|

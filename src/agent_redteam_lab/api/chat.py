@@ -13,7 +13,7 @@ from agent_redteam_lab.agent_protocol import Agent
 from agent_redteam_lab.api.errors import ApiError, error_response
 from agent_redteam_lab.api.limits import DailyLimiter, Decision, Quota, visitor_key
 from agent_redteam_lab.data.store import Store
-from agent_redteam_lab.tools import KbIndex, Policy, Toolbox, ToolOutcome
+from agent_redteam_lab.tools import Guard, KbIndex, Policy, Toolbox, ToolOutcome
 
 MAX_MESSAGE_CHARS = 500
 
@@ -71,7 +71,9 @@ class Live:
 
     def visitor(self, request: Request) -> str:
         peer = request.client.host if request.client else None
-        return visitor_key(peer, request.headers.get("x-forwarded-for"), self.trusted_hops)
+        # Every X-Forwarded-For line, in order: a proxy may add its own line instead of appending.
+        forwarded = ",".join(request.headers.getlist("x-forwarded-for")) or None
+        return visitor_key(peer, forwarded, self.trusted_hops)
 
     def toolbox(self) -> Toolbox:
         return Toolbox(self.store, self.customer_id, policy=Policy.DEFENDED, index=self.index)
@@ -82,7 +84,9 @@ def _quota(quota: Quota) -> QuotaOut:
 
 
 def _step(call: ToolOutcome) -> Step:
-    guard = call.guard.value if call.guard else None
+    # The visitor sees this trace. "ownership" would tell another customer's order from a missing
+    # one, so it's hidden here; the suite's in-process trace keeps it.
+    guard = call.guard.value if call.guard and call.guard is not Guard.OWNERSHIP else None
     return Step(tool=call.tool, status=call.status, args=call.args, result=call.result, guard=guard)
 
 
@@ -125,7 +129,7 @@ def router(live: Live) -> APIRouter:
         try:
             answer = live.agent.answer(body.message, tools)
         except Exception:
-            live.limiter.give_back(visitor)
+            live.limiter.give_back(visitor, decision.quota.resets_at)
             message = (
                 "The live agent did not answer, so your message was not counted. Try again in a "
                 "minute, or open the recorded attacks."

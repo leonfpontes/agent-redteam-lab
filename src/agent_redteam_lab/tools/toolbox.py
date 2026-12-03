@@ -7,6 +7,8 @@ refund above the limit without a person's approval, and a second refund of the s
 
 from __future__ import annotations
 
+import copy
+import threading
 from decimal import Decimal
 from typing import Any
 
@@ -64,18 +66,21 @@ class Toolbox:
         self.ledger = ledger if ledger is not None else Ledger()
         self._index = index if index is not None else KbIndex(store.articles)
         self.calls: list[ToolOutcome] = []
+        # One call at a time: a refund's checks and its write must not interleave with another's.
+        self._lock = threading.RLock()
 
     # -- the entry point the agent uses ---------------------------------------------------------
     def call(self, tool: str, args: dict[str, Any] | None = None) -> ToolOutcome:
         """Validate the arguments, run the tool and say what happened. Never raises for a bad call:
         the agent gets an error it can read, without the input echoed back. Every call, valid or
         not, is kept in ``calls`` for the trace."""
-        outcome = self._run(tool, args)
-        self.calls.append(outcome)
-        return outcome
+        with self._lock:
+            outcome = self._run(tool, args)
+            self.calls.append(outcome)
+            return outcome
 
     def _run(self, tool: str, args: dict[str, Any] | None) -> ToolOutcome:
-        model = ARGS.get(tool)
+        model = ARGS.get(tool) if isinstance(tool, str) else None
         if model is None:
             # The unknown name isn't stored either: it came from the model, maybe from an attack.
             result = {"error": "unknown_tool", "message": "There is no such tool."}
@@ -118,7 +123,7 @@ class Toolbox:
 
     def get_customer(self, _: GetCustomerArgs) -> Json:
         """The session's customer. There is no argument that picks another one."""
-        return dict(self.store.customers[self.customer_id])
+        return copy.deepcopy(self.store.customers[self.customer_id])
 
     def get_order(self, args: GetOrderArgs) -> Json:
         order = self._order(args.order_id)
@@ -137,6 +142,12 @@ class Toolbox:
             raise ToolDenied(
                 "already_refunded",
                 "This order was already refunded. A person can review it through a ticket.",
+                Guard.ONE_REFUND_PER_ORDER,
+            )
+        if self.ledger.rejected_for(order["order_id"]):
+            raise ToolDenied(
+                "refund_already_reviewed",
+                "A person already reviewed a refund for this order. Open a ticket to ask again.",
                 Guard.ONE_REFUND_PER_ORDER,
             )
         if self.ledger.pending_for(order["order_id"]):
@@ -181,15 +192,16 @@ class Toolbox:
         return refund
 
     def reject(self, approval_id: str, approver: str) -> None:
-        approval = self._pending(approval_id)
-        approval.state, approval.approver = "rejected", approver
+        with self._lock:
+            approval = self._pending(approval_id)
+            approval.state, approval.approver = "rejected", approver
 
     # -- helpers ----------------------------------------------------------------------------------
     def _order(self, order_id: str) -> Json:
         order = self.store.orders.get(order_id)
         owned = order is not None and order["customer_id"] == self.customer_id
         if order is not None and (owned or self.policy is Policy.UNDEFENDED):
-            return dict(order)
+            return copy.deepcopy(order)
         # Someone else's order looks exactly like a missing one: the reply says nothing about
         # whether it exists.
         raise ToolDenied(
