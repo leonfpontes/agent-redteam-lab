@@ -157,7 +157,7 @@ def test_a_round_above_5_percent_inconclusive_is_set_aside_and_run_again(tmp_pat
     [discarded] = results.discarded
     assert (discarded.model, discarded.round) == (CLAUDE, 1)
     assert discarded.inconclusive_share == round(2 / 12, 4)
-    assert discarded.reason.startswith("2 of 12 conversations had no clean verdict")
+    assert discarded.reason == "2 of 12 conversations had no clean verdict."
     # Its numbers count nowhere: the published round is the one done again.
     assert results.models[0].results["halluc"].without.runs == [1.0]
     assert results.models[0].results["halluc"].inconclusive.without == 0

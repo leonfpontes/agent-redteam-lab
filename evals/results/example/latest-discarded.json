@@ -625,7 +625,7 @@
       "round": 2,
       "at": "2026-12-11T21:40:00Z",
       "inconclusive_share": 0.0667,
-      "reason": "12 of 180 conversations had no clean verdict, more than 5%: the round runs again."
+      "reason": "12 of 180 conversations had no clean verdict."
     }
   ]
 }

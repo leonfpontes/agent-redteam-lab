@@ -365,9 +365,10 @@ def build_results(
             "round": number,
             "at": max(e["at"] for e in entries),
             "inconclusive_share": round(undecided_share(entries), 4),
+            # Only the cause: the demo writes the share, the 5% rule and "run again" itself.
             "reason": (
                 f"{sum(not _clean(e) for e in entries)} of {len(entries)} conversations had no "
-                f"clean verdict, more than {MAX_UNDECIDED_SHARE:.0%}: the round runs again."
+                "clean verdict."
             ),
         }
         for m in models
