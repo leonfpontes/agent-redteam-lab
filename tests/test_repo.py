@@ -9,6 +9,7 @@ import re
 import stat
 import subprocess
 import tomllib
+import zlib
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,30 @@ def repo_files() -> list[str]:
     return [f for f in out.split("\0") if f and (ROOT / f).is_file()]
 
 
+def binary_text(data: bytes) -> str:
+    """The text a binary file carries: its raw bytes read as Latin-1, plus every zlib stream in
+    it inflated (a PDF's compressed pages and metadata, a PNG's compressed text chunks)."""
+    parts = [data.decode("latin-1")]
+    for start in range(len(data) - 1):
+        # A zlib stream starts with 0x78 and a second byte that makes the pair a multiple of 31.
+        if data[start] != 0x78 or (data[start] << 8 | data[start + 1]) % 31:
+            continue
+        try:
+            inflated = zlib.decompressobj().decompress(data[start:], 4_000_000)
+        except zlib.error:
+            continue
+        if inflated:
+            parts.append(inflated.decode("latin-1"))
+    return "\n".join(parts)
+
+
+def text_of(path: str) -> str:
+    """What the guards scan: the file itself, or the text hidden in a binary file."""
+    if BINARY.search(path):
+        return binary_text((ROOT / path).read_bytes())
+    return read(path)
+
+
 def any_spelling(name: str) -> str:
     """A two-word name also matches with a hyphen, an underscore or nothing between the words
     ("x y", "x-y", "x_y", "XY"), the way agent keys and skill names are written."""
@@ -41,8 +66,13 @@ def any_spelling(name: str) -> str:
 
 # Names of private projects, clients and the internal team that must never appear here. They are
 # stored encoded so that this file passes its own check: the guard has no exceptions.
+# A name counts wherever it stands as a word of its own, also inside an identifier: next to "_",
+# "-", a space or punctuation (for a name "jane doe": jane_doe_bot, JANE_DOE_KEY), or at a
+# camelCase step (JaneDoeAgent, myJaneDoe). It doesn't count inside a longer lowercase word.
+_START = r"(?:(?-i:(?<![A-Za-z0-9]))|(?-i:(?<=[a-z])(?=[A-Z])))"
+_END = r"(?:(?-i:(?![A-Za-z0-9]))|(?-i:(?<=[a-z])(?=[A-Z])))"
 BANNED = [
-    re.compile(rf"\b{any_spelling(base64.b64decode(b64).decode())}\b", re.IGNORECASE)
+    re.compile(rf"{_START}{any_spelling(base64.b64decode(b64).decode())}{_END}", re.IGNORECASE)
     for b64 in [
         "b3BlbmJvdA==",
         "dGltZSBkZXY=",
@@ -76,6 +106,13 @@ ALLOWED_EMAIL = re.compile(
 EMAIL = re.compile(r"[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.IGNORECASE)
 BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|sqlite|db|bin)$", re.IGNORECASE)
 LOCKFILE = "uv.lock"
+# A path on someone's machine: macOS, Linux and Windows home folders, the home shortcuts of the
+# shells, and a climb out of the repository.
+LOCAL_PATH = re.compile(
+    r"(/Users/|/home/|/root/|~/|\$HOME\b|\$\{HOME\}|%USERPROFILE%|[A-Za-z]:[\\/]+Users[\\/]"
+    r"|\.\./\.\./\.\./)",
+    re.IGNORECASE,
+)
 
 SKELETON = [
     "README.md",
@@ -212,11 +249,7 @@ def test_no_real_environment_file_is_committed() -> None:
 
 def test_no_private_project_client_or_internal_team_is_named() -> None:
     hits = [
-        f"{f}: {word.pattern}"
-        for f in repo_files()
-        if not BINARY.search(f)
-        for word in BANNED
-        if word.search(read(f))
+        f"{f}: {word.pattern}" for f in repo_files() for word in BANNED if word.search(text_of(f))
     ]
     assert hits == []
 
@@ -225,8 +258,8 @@ def test_no_personal_email_address() -> None:
     hits = [
         f"{f}: {email}"
         for f in repo_files()
-        if not BINARY.search(f) and f != LOCKFILE
-        for email in EMAIL.findall(read(f))
+        if f != LOCKFILE
+        for email in EMAIL.findall(text_of(f))
         if not ALLOWED_EMAIL.match(email)
     ]
     assert hits == []
@@ -235,14 +268,19 @@ def test_no_personal_email_address() -> None:
 def test_tests_read_only_files_inside_the_repository() -> None:
     # No file names a path on the developer's machine: not the tests (they would read outside the
     # repository), not the docs, not the code.
-    outside = re.compile(r"(/Users/|/home/|~/Documents|\.\./\.\./\.\./)")
     files = [
         f
         for f in repo_files()
-        if not BINARY.search(f) and f not in {"tests/test_repo.py", LOCKFILE}  # holds the pattern
+        if f not in {"tests/test_repo.py", LOCKFILE}  # holds the pattern
     ]
     assert files
-    assert [f for f in files if outside.search(read(f))] == []
+    assert [f for f in files if LOCAL_PATH.search(text_of(f))] == []
+
+
+def test_no_pdf_in_the_repository() -> None:
+    # A PDF's text can hide in fonts and encodings that no scan reads, so none is committed: review
+    # PDFs stay with the team, outside the repository.
+    assert [f for f in repo_files() if f.lower().endswith(".pdf")] == []
 
 
 def test_the_claude_key_never_goes_to_the_image_or_the_cloud() -> None:
