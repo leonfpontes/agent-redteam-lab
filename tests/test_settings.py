@@ -93,3 +93,18 @@ def test_serve_ignores_proxy_headers_in_uvicorn(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: seen.update(kw))
     assert main(["serve", "--port", "8091"]) == 0
     assert seen["proxy_headers"] is False and seen["port"] == 8091
+
+
+def test_the_server_refuses_to_start_with_the_claude_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Live mode runs on free Gemini; Claude is only for the local suite (PO decision, 03/12).
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key-7731")
+    monkeypatch.setattr("uvicorn.run", lambda *a, **kw: pytest.fail("the server started"))
+    assert main(["serve", "--port", "8091"]) == 2
+    err = capsys.readouterr().err
+    assert "ANTHROPIC_API_KEY" in err and "not-a-real-key" not in err
+
+
+def test_an_empty_claude_key_variable_does_not_block() -> None:
+    assert ServerSettings.from_env({"ANTHROPIC_API_KEY": ""}).port == DEFAULT_PORT

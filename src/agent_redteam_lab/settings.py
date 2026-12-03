@@ -11,6 +11,11 @@ from pathlib import Path
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 
+#: Keys the public server must never hold. The attack suite and its judge run on Claude, only on
+#: a developer's machine with a spending cap; live mode runs on the free Gemini plan (PO decision,
+#: 03/12/2026). If one of these is in the server's environment, the server refuses to start.
+LOCAL_ONLY_SECRETS = ("ANTHROPIC_API_KEY",)
+
 
 class SettingsError(ValueError):
     """A setting has a value the server cannot use."""
@@ -25,6 +30,13 @@ class ServerSettings:
     def from_env(cls, env: Mapping[str, str] | None = None) -> ServerSettings:
         """HOST and PORT, as Cloud Run sets PORT. Locally the server only listens on 127.0.0.1."""
         env = os.environ if env is None else env
+        for name in LOCAL_ONLY_SECRETS:
+            if env.get(name):
+                # Only the name: the value is never printed.
+                raise SettingsError(
+                    f"{name} is set, but the public API must not hold it. The attack suite runs "
+                    "on your machine, not in the server; unset it before serving."
+                )
         return cls(host=env.get("HOST") or DEFAULT_HOST, port=parse_port(env.get("PORT")))
 
 

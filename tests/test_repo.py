@@ -214,3 +214,16 @@ def test_tests_read_only_files_inside_the_repository() -> None:
     ]
     assert tests
     assert [f for f in tests if outside.search(read(f))] == []
+
+
+def test_the_claude_key_never_goes_to_the_image_or_the_cloud() -> None:
+    # The image, CI and every deploy file may name only the Gemini key; the Claude key stays on
+    # the developer's machine (PO decision, 03/12/2026). The server also refuses to start with it.
+    cloud = [
+        f
+        for f in repo_files()
+        if f in {"Dockerfile", ".dockerignore"} or f.startswith((".github/", "deploy/"))
+    ]
+    assert "Dockerfile" in cloud
+    hits = [f for f in cloud if "ANTHROPIC" in read(f).upper()]
+    assert hits == []

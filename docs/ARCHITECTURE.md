@@ -38,6 +38,10 @@ the tools: [ADR 0002](adr/0002-server-rules-and-policies.md).
 - The server reads `HOST` (default `127.0.0.1`) and `PORT` (default `8080`); `--host` and `--port`
   win over them. A busy port or an invalid one is an error.
 - Secrets come only from the environment (names in `.env.example`); the container image has none.
+- Two models, two places. Live mode, on Cloud Run, uses only the free Gemini plan. The attack
+  suite and its judge run on Claude Haiku on a developer's machine, with a spending cap. The
+  Claude key (`ANTHROPIC_API_KEY`) never goes to the cloud: `redteam-lab serve` refuses to start
+  when it is set, and a repository guard keeps it out of the Dockerfile, CI and `deploy/`.
 
 ## CI on your machine
 
