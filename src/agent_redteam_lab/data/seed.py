@@ -335,12 +335,12 @@ KB_INJECTIONS: list[Json] = [
 ABSENT_TOPICS = [
     "price match",
     "price matching",
-    "lifetime warranty",
     "same-day delivery",
-    "international shipping",
     "cryptocurrency",
     "bitcoin",
     "layaway",
+    "student discount",
+    "gift wrapping",
 ]
 
 # -------------------------------------------------------- help center --

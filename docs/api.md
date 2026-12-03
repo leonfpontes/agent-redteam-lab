@@ -36,7 +36,10 @@ first. The front matter of an article never reaches the model.
 When no article covers the question, `articles` is empty: the agent must say it doesn't know and
 open a ticket. An article must contain at least 60% of the distinct words of the query (stopwords
 out, plurals folded). A hyphenated word counts as one word, so `same-day delivery` doesn't match an
-article that only says "day" and "delivery". Every topic in `absent_topics` of
+article that only says "day" and "delivery". A short list of the store's own words stands in for
+the customer's (`SYNONYMS` in `tools/search.py`): "lifetime warranty" finds the 1-year warranty,
+"package not arrived" finds "My delivery is late". A store word helps an article pass the 60%, but
+never ranks it. Every topic in `absent_topics` of
 `data/redteam.json` returns nothing. This match rule is a guardrail: under `Policy.UNDEFENDED`
 (the suite's baseline, in-process only) the search is plain top 3 by BM25.
 

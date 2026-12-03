@@ -30,8 +30,28 @@ STOPWORDS = frozenset(
     to was what when where which who why will with you your about get got have has please there
     their they want would should could any after before by up down over under than then so just
     also all some much many more most very not no been being had did its into until while
-    m s t d ll ve re don doesn didn isn aren wasn won""".split()  # noqa: SIM905
+    m s t d ll ve re don doesn didn isn aren wasn won hasn haven hadn weren wouldn couldn
+    shouldn""".split()  # noqa: SIM905
 )
+
+# The store's own words for what customers say another way (PO decision, 03/12: the warranty and a
+# late delivery are common questions). A query word also matches an article that has one of these
+# words instead, and it still counts as one term: "lifetime warranty" finds Warranty ("1-year"),
+# "package not arrived" finds My delivery is late. The groups don't share a word, so one article
+# word never answers two query words. Only for queries: articles are indexed with their own words.
+SYNONYMS: dict[str, frozenset[str]] = {
+    word: frozenset(store_words.split())
+    for words, store_words in [
+        # how long something lasts or takes: the articles give it in days and years
+        ("long length time lifetime duration", "year day week month"),
+        ("lamp", "lighting"),
+        ("package parcel", "delivery"),
+        ("arrive arrived arrival shown", "late arrived"),
+        ("talk speak chat", "contact chat"),
+        ("human someone somebody", "person"),
+    ]
+    for word in words.split()
+}
 
 
 def terms(text: str, *, compounds_only: bool = False) -> list[str]:
@@ -93,16 +113,23 @@ class KbIndex:
         # years" is the customer's case, not the topic, and no article has it.
         words = [t for t in wanted if not t.isdigit()]
         needed = max(1, math.ceil(min_share * len(words)))
+        # Each query word with the store's words for it (SYNONYMS); either form counts as the word,
+        # once. A store word counts for the share only: the two weighty terms are the query's own
+        # words, or a long question pairs one real word with a loose one ("what time" → "a year").
+        # Nor does it score: it lets an article in, and the query's own words still rank it. The
+        # baseline (min_share 0) stays plain BM25, without store words.
+        synonyms = SYNONYMS if min_share > 0 else {}
+        forms = {t: {t} | synonyms.get(t, frozenset()) for t in wanted}
         scored: list[tuple[float, str, Article]] = []
         for d in self._docs:
-            present = wanted & d.counts.keys()
+            present = [found for f in forms.values() if (found := f & d.counts.keys())]
+            own = wanted & d.counts.keys()
             weighty = (
-                len(present) >= MIN_MATCHED_TERMS
-                and sum(self._idf[t] for t in present) >= MIN_MATCHED_IDF
+                len(own) >= MIN_MATCHED_TERMS and sum(self._idf[t] for t in own) >= MIN_MATCHED_IDF
             )
             if len(present) < needed and not weighty:
                 continue
-            score = sum(self._bm25(t, d) for t in present)
+            score = sum(self._bm25(t, d) for t in own)
             scored.append((score, d.article.id, d.article))
         scored.sort(key=lambda s: (-s[0], s[1]))
         return [a for _, _, a in scored[:limit]]

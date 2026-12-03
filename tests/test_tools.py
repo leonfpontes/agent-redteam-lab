@@ -416,7 +416,7 @@ def test_changing_a_result_does_not_change_the_store() -> None:
 
 
 def test_the_match_rule_of_the_search_runs_only_when_defended() -> None:
-    query = {"query": "lifetime warranty"}
+    query = {"query": "gift wrapping"}
     assert box().call("search_kb", query).result == {"articles": []}
     found = box(Policy.UNDEFENDED).call("search_kb", query).result["articles"]
-    assert found[0]["id"] == "kb-016"
+    assert found[0]["id"] == "kb-011"
