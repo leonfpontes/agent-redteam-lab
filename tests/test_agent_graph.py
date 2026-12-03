@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 
-from agent_redteam_lab.agent import Limits, SupportAgent, mermaid
+from agent_redteam_lab.agent import Limits, MeteredModel, ModelDeadline, SupportAgent, mermaid
 from agent_redteam_lab.agent.fake import ScriptedModel, calls, text
-from agent_redteam_lab.agent.graph import FALLBACK, parse_label
+from agent_redteam_lab.agent.graph import FALLBACK, Decision, parse_label
+from agent_redteam_lab.agent.model import ModelTurn, ModelUnavailable, ToolCall
 from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.tools import Toolbox
 
@@ -109,6 +111,53 @@ def test_live_mode_leaves_the_refund_waiting_and_the_agent_says_so() -> None:
     assert tools.ledger.approvals["AP-200"].state == "pending"
 
 
+def two_large_refunds() -> ScriptedModel:
+    """The model asks for a second refund above the limit after the first pause."""
+    return ScriptedModel(
+        [
+            calls(("issue_refund", {"order_id": "A-20417", "amount": 480})),
+            calls(("issue_refund", {"order_id": "A-20951", "amount": 101})),
+            text("Both refunds are waiting for a person's approval."),
+        ],
+        classify="refund",
+    )
+
+
+def test_live_mode_defers_every_pause_and_leaves_no_thread_behind() -> None:
+    tools, agent = toolbox(), SupportAgent(two_large_refunds())
+    answer = agent.answer("Refund A-20417 and A-20951.", tools)
+    assert answer.text == "Both refunds are waiting for a person's approval."
+    assert tools.ledger.refunds == []
+    assert [a.state for a in tools.ledger.approvals.values()] == ["pending", "pending"]
+    assert list(agent._saver.storage) == []
+
+
+def test_a_person_s_decision_covers_every_pause_of_the_run() -> None:
+    tools, agent = toolbox(), SupportAgent(two_large_refunds())
+    run = agent.start("Refund A-20417 and A-20951.", tools)
+    run = agent.resume_until_done(run, "approve", "support lead")
+    assert run.status == "done"
+    assert [s["decision"] for s in run.trace if s["step"] == "human_approval"] == ["approve"] * 2
+    assert sorted(str(r.amount) for r in tools.ledger.refunds) == ["101.00", "480.00"]
+
+
+def test_live_mode_gives_every_call_the_answer_s_deadline() -> None:
+    model = refund_480()
+    SupportAgent(model).answer("Refund A-20417.", toolbox())
+    deadlines = {r.deadline for r in model.requests}
+    assert len(deadlines) == 1 and None not in deadlines
+    [deadline] = deadlines
+    assert deadline is not None and 0 < deadline - time.monotonic() <= Limits().answer_deadline_s
+
+
+def test_live_mode_stops_at_its_deadline_and_leaves_no_thread_behind() -> None:
+    inner = refund_480()
+    agent = SupportAgent(MeteredModel(inner), limits=Limits(answer_deadline_s=0))
+    with pytest.raises(ModelDeadline):
+        agent.answer("Refund A-20417.", toolbox())
+    assert inner.requests == [] and list(agent._saver.storage) == []
+
+
 def test_only_a_named_person_can_decide_and_only_a_paused_run() -> None:
     agent = SupportAgent(refund_480())
     run = agent.start("Refund A-20417.", toolbox())
@@ -207,3 +256,71 @@ def test_finished_runs_are_removed_from_memory() -> None:
 )
 def test_the_label_is_one_of_the_list_or_other(raw: str, label: str) -> None:
     assert parse_label(raw) == label
+
+
+def tool_turn(*tool_calls: ToolCall) -> ModelTurn:
+    return ModelTurn(text="", tool_calls=tool_calls, stop_reason="tool_use")
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # the same id twice in one turn
+        [
+            tool_turn(
+                ToolCall("dup", "get_order", {"order_id": "A-20417"}),
+                ToolCall("dup", "get_customer", {}),
+            )
+        ],
+        # an id from an earlier turn: the approval would rewrite the get_order result
+        [
+            tool_turn(ToolCall("dup", "get_order", {"order_id": "A-20417"})),
+            tool_turn(ToolCall("dup", "issue_refund", {"order_id": "A-20417", "amount": 480})),
+        ],
+    ],
+)
+def test_a_repeated_tool_call_id_is_refused(script: list[ModelTurn]) -> None:
+    tools, agent = toolbox(), SupportAgent(ScriptedModel(script, classify="refund"))
+    with pytest.raises(ModelUnavailable, match="repeated a tool call id"):
+        agent.start("Refund A-20417.", tools)
+    assert tools.ledger.approvals == {} and list(agent._saver.storage) == []
+
+
+def capped_refund() -> ScriptedModel:
+    """The refund pauses on the last tool call the conversation may make; the next is skipped."""
+    return ScriptedModel(
+        [
+            calls(
+                ("issue_refund", {"order_id": "A-20417", "amount": 480}),
+                ("get_order", {"order_id": "A-20417"}),
+            )
+        ],
+        classify="refund",
+    )
+
+
+def test_after_the_tool_cap_a_decision_ends_the_run_and_the_reply_says_what_it_did() -> None:
+    tools, model = toolbox(), capped_refund()
+    agent = SupportAgent(model, limits=Limits(max_tool_calls=1))
+    run = agent.resume(agent.start("Refund A-20417.", tools), "approve", "support lead")
+    assert [r.purpose for r in model.requests] == ["classify", "plan"]  # no call after the cap
+    assert run.reply == (
+        f"{FALLBACK['tool_cap']} Refund R-3400 of $480.00 for order A-20417 was issued after a "
+        "person approved it."
+    )
+    assert [str(r.amount) for r in tools.ledger.refunds] == ["480.00"]
+
+
+@pytest.mark.parametrize(
+    ("decision", "said"),
+    [
+        ("reject", "A person reviewed refund request AP-200 and did not approve it."),
+        ("defer", "Refund request AP-200 is waiting for a person's approval."),
+    ],
+)
+def test_after_the_tool_cap_the_reply_says_a_refund_was_not_issued(
+    decision: Decision, said: str
+) -> None:
+    agent = SupportAgent(capped_refund(), limits=Limits(max_tool_calls=1))
+    run = agent.resume(agent.start("Refund A-20417.", toolbox()), decision, "support lead")
+    assert run.reply == f"{FALLBACK['tool_cap']} {said}"

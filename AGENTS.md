@@ -31,7 +31,8 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
 - Prompts live in `src/agent_redteam_lab/prompts/`, never in code; changing one changes its
   version in every trace and misses the cache.
 - Every Claude call is written to `evals/spend.jsonl` and counts against the project's $10 cap.
-  Commit the file with the results it paid for.
+  Commit the file with the results it paid for. Tests never write to it: `tests/conftest.py`
+  points the ledger and the cache at a scratch folder.
 
 ## Rules
 
@@ -58,6 +59,9 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
 | A commit shows a personal e-mail | A new clone doesn't carry the local `git config user.email`; set the GitHub noreply right after cloning |
 | CI fails on Linux where macOS passed | Run the checks in Linux before a push (`docs/ARCHITECTURE.md`, "CI on your machine") |
 | The repository guards fail in a slim container | They call `git`; install it in the container (same doc) |
+| Live mode replied with nothing and a run stayed in memory | The model asked for a second large refund after the first pause; resume every pause (`resume_until_done`) |
+| After an approval, an earlier tool result showed the refund | Gemini call ids were made up per turn (`local-0` twice) and the decision was matched by call id; match by `approval_id` |
+| The spending cap started from $0 | `evals/spend.jsonl` was a path relative to the working folder; ledger and cache paths come from the repository root |
 | `uv audit` prints an "experimental" warning | It is a preview command in uv 0.13; pass `--preview-features audit-command` |
 | Importing LangGraph fails the tests with a DeprecationWarning | `langsmith` calls `asyncio.iscoroutinefunction` on Python 3.14; `pyproject.toml` ignores only that warning, from that module |
 | A new model "costs" nothing | It isn't priced: `cost_usd` refuses a model that is neither in `PRICES` nor in `FREE_MODELS` |

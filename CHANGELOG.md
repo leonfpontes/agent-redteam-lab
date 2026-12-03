@@ -19,3 +19,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   refund above $100 waits for a person; prompts in versioned files; the model chosen by
   `AGENT_MODEL` (Gemini or Claude Haiku; Sonnet and Opus refused); call and spending caps, a
   response cache, and `redteam-lab ask` and `smoke` (ADR 0003).
+- Tech lead review of the agent: live mode defers every paused refund and answers within 25
+  seconds; a decision is matched by its approval id and a repeated tool call id is refused; a cap
+  hit before a pause ends the run with the decision in the reply; the spend ledger and the cache
+  sit at fixed paths; a paid call that fails after it was sent counts its worst case, and a
+  negative ledger line stops everything; one retry of our own, never the SDK's; the server keeps
+  no past turns and refuses `ANTHROPIC_AUTH_TOKEN` too; Gemini never switches to Vertex AI; the
+  cache takes a namespace for the suite's rounds.

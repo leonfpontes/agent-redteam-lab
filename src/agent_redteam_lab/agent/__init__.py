@@ -15,6 +15,7 @@ from agent_redteam_lab.agent.metering import CallBudget, MeteredModel, ResponseC
 from agent_redteam_lab.agent.model import (
     CallCapReached,
     ChatModel,
+    ModelDeadline,
     ModelError,
     ModelRateLimited,
     ModelRefused,
@@ -35,6 +36,7 @@ __all__ = [
     "MeteredModel",
     "ModelChoice",
     "ModelConfigError",
+    "ModelDeadline",
     "ModelError",
     "ModelRateLimited",
     "ModelRefused",

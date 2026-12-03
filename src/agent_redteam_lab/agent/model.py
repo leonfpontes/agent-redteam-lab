@@ -13,10 +13,14 @@ Messages in a conversation:
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 Message = dict[str, Any]
+
+#: A call with less time than this left isn't started: it would only time out.
+MIN_CALL_S = 2.0
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,18 @@ class ModelRequest:
     messages: tuple[Message, ...]
     tools: tuple[dict[str, Any], ...] = ()
     max_tokens: int = 1024
+    #: ``time.monotonic()`` by which the whole answer must be done (live mode). Providers shorten
+    #: their timeout to fit; it is not part of what the model sees, nor of the cache key.
+    deadline: float | None = None
+
+    def time_left(self) -> float | None:
+        """Seconds until the deadline, or None without one. Raises once there's no time left."""
+        if self.deadline is None:
+            return None
+        left = self.deadline - time.monotonic()
+        if left < MIN_CALL_S:
+            raise ModelDeadline("the answer's time limit ran out before the next model call")
+        return left
 
 
 @dataclass(frozen=True)
@@ -129,3 +145,9 @@ class SpendCapReached(ModelError):
     """The next call's worst case doesn't fit in what's left of the spending cap."""
 
     kind = "spend_cap"
+
+
+class ModelDeadline(ModelError):
+    """The answer's time limit ran out (live mode promises a reply in about 30 seconds)."""
+
+    kind = "deadline"

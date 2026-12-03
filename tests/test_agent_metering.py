@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,7 +21,15 @@ from agent_redteam_lab.agent import (
 )
 from agent_redteam_lab.agent.fake import ScriptedModel, calls, text
 from agent_redteam_lab.agent.metering import cost_usd, worst_case_usd
-from agent_redteam_lab.agent.model import ModelRequest, ModelTurn, Usage
+from agent_redteam_lab.agent.model import (
+    ModelDeadline,
+    ModelRateLimited,
+    ModelRefused,
+    ModelRequest,
+    ModelTurn,
+    ModelUnavailable,
+    Usage,
+)
 from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.tools import Toolbox
 
@@ -105,14 +114,105 @@ def test_a_paid_call_is_written_to_the_ledger(tmp_path: Path) -> None:
     assert ledger._reserved == 0  # the reservation was released
 
 
-def test_a_failed_call_releases_its_reservation(tmp_path: Path) -> None:
-    from agent_redteam_lab.agent import ModelUnavailable
-
+@pytest.mark.parametrize(
+    "error",
+    [ModelRateLimited("Claude API: 429 rate limited"), ModelRefused("Claude API: HTTP 400")],
+)
+def test_a_call_refused_before_any_work_gives_its_reservation_back(
+    error: Exception, tmp_path: Path
+) -> None:
     ledger = SpendLedger(tmp_path / "spend.jsonl", "10")
-    model = MeteredModel(ScriptedModel([ModelUnavailable("x")], model_id=HAIKU), spend=ledger)
-    with pytest.raises(ModelUnavailable):
+    model = MeteredModel(ScriptedModel([error], model_id=HAIKU), spend=ledger)
+    with pytest.raises(type(error)):
         model.complete(request())
     assert ledger._reserved == 0 and ledger.spent() == 0
+    assert not ledger.path.exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (ModelUnavailable("Claude API: timeout or connection error"), "unavailable"),
+        (ModelUnavailable("Claude API: HTTP 529"), "unavailable"),
+        (KeyError("content"), "KeyError"),  # a reply the code couldn't read
+    ],
+)
+def test_a_call_that_failed_after_it_was_sent_keeps_its_worst_case(
+    error: Exception, kind: str, tmp_path: Path
+) -> None:
+    # It may have been billed: the cap counts the worst case, marked as not confirmed.
+    ledger = SpendLedger(tmp_path / "spend.jsonl", "10")
+    model = MeteredModel(ScriptedModel([error], model_id=HAIKU), spend=ledger, retries=0)
+    with pytest.raises(type(error)):
+        model.complete(request())
+    worst = worst_case_usd(HAIKU, request())
+    [line] = ledger.path.read_text(encoding="utf-8").splitlines()
+    entry = json.loads(line)
+    assert entry["unconfirmed"] is True and entry["error"] == kind
+    assert entry["usd"] == f"{worst:.6f}" and ledger.spent() == Decimal(f"{worst:.6f}")
+    assert ledger._reserved == 0
+
+
+def test_the_one_retry_is_ours_and_each_attempt_passes_both_caps(tmp_path: Path) -> None:
+    ledger, budget = SpendLedger(tmp_path / "spend.jsonl", "10"), CallBudget(5)
+    waits: list[float] = []
+    model = MeteredModel(
+        ScriptedModel([ModelUnavailable("Claude API: HTTP 503"), text("ok")], model_id=HAIKU),
+        calls=budget,
+        spend=ledger,
+        sleep=waits.append,
+    )
+    assert model.complete(request()).text == "ok"
+    assert budget.used == 2 and waits == [1.0]
+    lines = [json.loads(x) for x in ledger.path.read_text(encoding="utf-8").splitlines()]
+    assert [x.get("unconfirmed", False) for x in lines] == [True, False]
+
+
+def test_a_retry_stops_at_the_call_cap() -> None:
+    model = MeteredModel(
+        ScriptedModel([ModelUnavailable("x"), text("never")], model_id=FREE),
+        calls=CallBudget(1),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(CallCapReached):
+        model.complete(request())
+
+
+def test_a_429_is_not_retried() -> None:
+    # The free plan's quota error is how its real limits get measured; a retry would hide it.
+    inner = ScriptedModel([ModelRateLimited("Gemini API: 429"), text("never")], model_id=FREE)
+    with pytest.raises(ModelRateLimited):
+        MeteredModel(inner, sleep=lambda _: None).complete(request())
+    assert len(inner.requests) == 1
+
+
+def test_a_call_without_time_left_is_never_started() -> None:
+    inner = ScriptedModel([text("never")], model_id=FREE)
+    budget = CallBudget(5)
+    late = ModelRequest("plan", "s", request().messages, deadline=time.monotonic() + 1)
+    with pytest.raises(ModelDeadline):
+        MeteredModel(inner, calls=budget).complete(late)
+    assert inner.requests == [] and budget.used == 0
+
+
+def test_a_retry_that_cannot_finish_in_time_is_not_started() -> None:
+    inner = ScriptedModel([ModelUnavailable("x"), text("never")], model_id=FREE)
+    soon = ModelRequest("plan", "s", request().messages, deadline=time.monotonic() + 3)
+    model = MeteredModel(inner, sleep=lambda s: time.sleep(1.5), backoff_s=1.0)
+    with pytest.raises(ModelDeadline):
+        model.complete(soon)
+    assert len(inner.requests) == 1
+
+
+def test_the_server_keeps_no_turns_in_memory() -> None:
+    model = MeteredModel(ScriptedModel([text("a"), text("b")], model_id=FREE), keep_turns=0)
+    model.complete(request())
+    model.complete(request(size=11))
+    assert list(model.turns) == []
+    kept = MeteredModel(ScriptedModel([text("a"), text("b")], model_id=FREE), keep_turns=1)
+    kept.complete(request())
+    kept.complete(request(size=11))
+    assert [t.text for t in kept.turns] == ["b"]
 
 
 def test_parallel_conversations_cannot_all_pass_the_check(tmp_path: Path) -> None:
@@ -163,3 +263,23 @@ def test_a_prompt_change_is_a_cache_miss(tmp_path: Path) -> None:
     assert cache.get(cache.key("fake", changed)) is None
     assert cache.get(cache.key("other-model", request())) is None
     assert cache.get(cache.key("fake", request())) == turn
+
+
+def test_each_round_of_the_suite_has_its_own_cache(tmp_path: Path) -> None:
+    # Round 2 must call the model again: a replay of round 1 would hide the variation and the cost.
+    turn = ModelTurn(text="a", model=FREE)
+    one, two = ResponseCache(tmp_path, "round-1"), ResponseCache(tmp_path, "round-2")
+    one.put(one.key(FREE, request()), turn)
+    assert two.get(two.key(FREE, request())) is None
+    assert one.get(one.key(FREE, request())) == turn
+    assert ResponseCache(tmp_path).key(FREE, request()) != one.key(FREE, request())
+
+
+@pytest.mark.parametrize("usd", ["-5", "NaN", "Infinity"])
+def test_a_ledger_line_that_would_raise_the_budget_stops_everything(
+    usd: str, tmp_path: Path
+) -> None:
+    ledger = SpendLedger(tmp_path / "spend.jsonl", "10")
+    ledger.path.write_text(json.dumps({"usd": "1"}) + "\n" + json.dumps({"usd": usd}) + "\n")
+    with pytest.raises(ValueError, match="line 2: usd must be a positive amount"):
+        ledger.reserve(Decimal("0.01"))

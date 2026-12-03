@@ -29,10 +29,27 @@ a glance, and the suite must be able to replay a run without spending again.
 - **Tool results go to the model as data**, in `<data>` blocks that third-party text can't close.
 - **Caps that act before the call**: a cap on model calls per run, a cap per conversation, and a
   spending cap for paid models. Each paid call reserves its worst case first (one token per byte
-  of the request, plus every output token allowed) and is then written to `evals/spend.jsonl`, so
-  the project's $10 cap holds across commands. A model without a price is an error, never free.
+  of the request, plus every output token allowed) and is then written to `evals/spend.jsonl`, at
+  a fixed path in the repository, so the project's $10 cap holds across commands and folders. A
+  model without a price is an error, never free.
+- **A paid call that fails after it was sent may still be billed**: a timeout, a 5xx or a reply
+  the code can't read keeps its worst case in the ledger, marked `unconfirmed`. Only a 429 or
+  another 4xx gives the reservation back. The SDKs' own retries are off; the metering layer does
+  the one retry (5xx and timeouts only, never a 429), so every attempt passes both caps.
+- **Live mode answers within 25 seconds** (`Limits.answer_deadline_s`): each call's timeout is
+  shortened to the time left, and a call that can't finish in time isn't started. Past the
+  deadline the API answers 502 and gives the visitor's message back.
+- **Every pause is answered**: the model may ask for a second large refund after the first pause.
+  `resume_until_done` gives the same decision to each one (live mode: `defer`), so no run is left
+  paused in memory. The tool cap bounds the number of pauses.
+- **A person's decision is matched by the approval id**, never by the tool call id, which comes
+  from the model. A turn that repeats a call id (in the turn or from an earlier one) is refused,
+  and the ids the code makes up for Gemini are unique in the conversation (`local-<turn>-<n>`).
+- **A cap hit before a pause ends the run after the decision**: no further model call, and the
+  reply states what the decision did (issued, rejected or still waiting).
 - **A response cache** keyed by everything a call sends (model, prompts, messages, tools), so a
-  repeated run costs no quota and no money.
+  repeated run costs no quota and no money. A `namespace` goes into the key: each repeated round
+  of the suite uses its own, or round 2 would replay round 1 for free.
 
 ## Alternatives dropped
 
@@ -51,3 +68,5 @@ a glance, and the suite must be able to replay a run without spending again.
   only that warning, from that module.
 - The cache holds model replies on disk (`.cache/`, ignored by git): delete it to force fresh
   calls, or pass `--no-cache`.
+- The public server keeps no past turns in memory (`keep_turns=0`); only local runs keep them for
+  their report.

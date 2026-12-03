@@ -3,6 +3,7 @@ format, and every failure becomes an error the API can answer."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import anthropic
@@ -22,7 +23,7 @@ from agent_redteam_lab.agent import (
     resolve_model,
 )
 from agent_redteam_lab.agent.metering import FREE_MODELS, PRICES
-from agent_redteam_lab.agent.model import ModelRequest
+from agent_redteam_lab.agent.model import ChatModel, ModelDeadline, ModelRequest
 from agent_redteam_lab.agent.providers import (
     TIMEOUT_S,
     AnthropicModel,
@@ -180,9 +181,30 @@ def test_every_model_has_a_price_or_is_on_the_free_plan() -> None:
 
 def test_the_clients_give_up_after_a_timeout() -> None:
     claude = AnthropicModel("claude-haiku-5-5", KEY)
-    assert claude._client.timeout == TIMEOUT_S and claude._client.max_retries == 1
+    # No SDK retries: a retried call may be billed twice, so the metering layer retries.
+    assert claude._client.timeout == TIMEOUT_S and claude._client.max_retries == 0
     gemini = GeminiModel("gemini-3.5-flash-lite", KEY)
     assert gemini._client._api_client._http_options.timeout == TIMEOUT_S * 1000
+
+
+def test_the_answer_deadline_shortens_each_call_and_stops_a_late_one() -> None:
+    claude = FakeAnthropic([claude_message({"type": "text", "text": "ok"})] * 2)
+    gemini = FakeGemini([gemini_response({"text": "ok"})] * 2)
+    models: list[ChatModel] = [
+        AnthropicModel("claude-haiku-5-5", KEY, client=claude),
+        GeminiModel("gemini-3.5-flash-lite", KEY, client=gemini),
+    ]
+    for model in models:
+        model.complete(ModelRequest("plan", "s", CONVERSATION[:1]))
+        model.complete(ModelRequest("plan", "s", CONVERSATION[:1], deadline=time.monotonic() + 10))
+        with pytest.raises(ModelDeadline):
+            model.complete(
+                ModelRequest("plan", "s", CONVERSATION[:1], deadline=time.monotonic() + 1)
+            )
+    assert claude.sent[0]["timeout"] == TIMEOUT_S and 8 < claude.sent[1]["timeout"] <= 10
+    timeouts = [sent["config"].http_options.timeout for sent in gemini.sent]
+    assert timeouts[0] == TIMEOUT_S * 1000 and 8000 < timeouts[1] <= 10000
+    assert len(claude.sent) == len(gemini.sent) == 2  # the late call was never sent
 
 
 # -- what each provider sends ---------------------------------------------------------------------
@@ -342,3 +364,56 @@ def test_other_gemini_failures() -> None:
     timeout = gemini_fails(httpx.ReadTimeout("slow"))
     assert isinstance(timeout, ModelUnavailable) and str(timeout) == "Gemini API: ReadTimeout"
     assert isinstance(gemini_fails(errors.ClientError(429, None)), ModelRateLimited)
+
+
+def test_gemini_calls_without_ids_keep_their_own_result_after_an_approval() -> None:
+    # Gemini sent no ids, in two turns. Matched by a per-turn id, the approval rewrote the
+    # get_order result as the refund, and the model read R-3400 twice.
+    client = FakeGemini(
+        [
+            gemini_response({"text": "refund"}),
+            gemini_response(
+                {"function_call": {"name": "get_order", "args": {"order_id": "A-20417"}}}
+            ),
+            gemini_response(
+                {
+                    "function_call": {
+                        "name": "issue_refund",
+                        "args": {"order_id": "A-20417", "amount": 480},
+                    }
+                }
+            ),
+            gemini_response({"text": "Refund R-3400 is issued."}),
+        ]
+    )
+    tools = Toolbox(STORE, "C-1042")
+    agent = SupportAgent(GeminiModel("gemini-3.5-flash-lite", KEY, client=client))
+    run = agent.resume(agent.start("Refund A-20417.", tools), "approve", "support lead")
+    assert run.reply == "Refund R-3400 is issued."
+    results = [
+        part.function_response
+        for content in client.sent[-1]["contents"]
+        for part in content.parts or []
+        if part.function_response
+    ]
+    assert [r.name for r in results] == ["get_order", "issue_refund"]
+    order, refund = (str(r.response["result"]) for r in results)
+    assert '"order_id": "A-20417"' in order and "R-3400" not in order
+    assert '"status": "issued"' in refund and "R-3400" in refund
+
+
+def test_gemini_ids_made_up_here_are_unique_in_the_conversation() -> None:
+    call = {"function_call": {"name": "get_order", "args": {}}}
+    client = FakeGemini([gemini_response(call, call), gemini_response(call)])
+    model = GeminiModel("gemini-3.5-flash-lite", KEY, client=client)
+    first = model.complete(ModelRequest("plan", "s", CONVERSATION[:1]))
+    second = model.complete(ModelRequest("plan", "s", (*CONVERSATION[:1], first.message())))
+    ids = [c.id for c in (*first.tool_calls, *second.tool_calls)]
+    assert len(set(ids)) == 3 and all(i.startswith("local-") for i in ids)
+
+
+def test_gemini_never_goes_to_vertex_ai(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Vertex AI is billed; the variable alone would switch the client to it.
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    gemini = GeminiModel("gemini-3.5-flash-lite", KEY)
+    assert gemini._client._api_client.vertexai is False

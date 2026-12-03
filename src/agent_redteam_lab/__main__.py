@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--decision",
         choices=["approve", "reject", "defer"],
         default="defer",
-        help="what a person decides if a refund waits for approval",
+        help="what a person decides for each refund that waits for approval",
     )
     _local_options(ask, calls=8)
 
@@ -107,8 +107,7 @@ def _local(args: argparse.Namespace) -> int:
     tools = Toolbox(store, args.customer)
     try:
         run = agent.start(args.message, tools)
-        if run.status == "waiting_for_approval":
-            run = agent.resume(run, args.decision, "local operator")
+        run = agent.resume_until_done(run, args.decision, "local operator")
     except ModelError as error:
         print(f"redteam-lab: the model failed ({error.kind}): {error}", file=sys.stderr)
         return 1

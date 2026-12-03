@@ -4,6 +4,8 @@ model fails, and the local commands with their caps."""
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,8 @@ from fastapi.testclient import TestClient
 
 from agent_redteam_lab.__main__ import main
 from agent_redteam_lab.agent import (
+    Limits,
+    MeteredModel,
     ModelConfigError,
     ModelRateLimited,
     SupportAgent,
@@ -23,6 +27,7 @@ from agent_redteam_lab.api import create_app
 from agent_redteam_lab.settings import LiveSettings
 
 KEY = "test-key-never-printed-0042"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def client(agent: Any) -> TestClient:
@@ -58,6 +63,40 @@ def test_a_rate_limited_model_is_a_clear_502_and_the_message_is_given_back() -> 
     assert response.status_code == 502 and response.json()["error"] == "agent_error"
     assert "429" not in response.text  # the cause is not shown to the visitor
     assert c.get("/v1/quota").json()["remaining"] == 5
+
+
+def test_a_late_answer_is_a_502_and_the_message_is_given_back() -> None:
+    agent = SupportAgent(MeteredModel(ScriptedModel()), limits=Limits(answer_deadline_s=0))
+    c = client(agent)
+    response = c.post("/v1/chat", json={"message": "Hi"})
+    assert response.status_code == 502 and response.json()["error"] == "agent_error"
+    assert c.get("/v1/quota").json()["remaining"] == 5
+
+
+def test_the_spend_ledger_and_cache_are_the_repository_s_from_any_folder(tmp_path: Path) -> None:
+    # A path relative to the working folder would start an empty ledger, and the $10 cap with it.
+    probe = (
+        "from agent_redteam_lab.agent.factory import CACHE_DIR, SPEND_FILE;"
+        "print(SPEND_FILE); print(CACHE_DIR)"
+    )
+    out = subprocess.run(  # noqa: S603 - fixed command
+        [sys.executable, "-I", "-c", probe],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert out == [str(ROOT / "evals" / "spend.jsonl"), str(ROOT / ".cache" / "model-responses")]
+
+
+def test_the_server_model_keeps_no_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "agent_redteam_lab.agent.factory.build_model",
+        lambda choice, env: ScriptedModel(model_id=choice.model_id),
+    )
+    agent = live_agent({"GEMINI_API_KEY": KEY})
+    assert agent is not None and isinstance(agent.model, MeteredModel)
+    assert agent.model.turns.maxlen == 0
 
 
 def test_live_agent_needs_the_gemini_key_and_only_runs_gemini() -> None:
@@ -118,7 +157,7 @@ def scripted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[ScriptedMo
         return model
 
     monkeypatch.setattr("agent_redteam_lab.agent.factory.build_model", fake_build)
-    monkeypatch.chdir(tmp_path)  # the spend ledger and the cache go to a scratch folder
+    monkeypatch.chdir(tmp_path)  # any other file a command writes goes to a scratch folder
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
     monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
     return made
@@ -136,7 +175,7 @@ def test_smoke_writes_a_report_with_calls_tokens_and_cost_and_no_key(
     refund = report["cases"][1]
     assert refund["paused_for"] == ["AP-200"] and refund["refunds"][0]["amount"] == "480.00"
     assert report["cost_usd"] != "0"
-    spend = (tmp_path / "evals/spend.jsonl").read_text(encoding="utf-8").splitlines()
+    spend = (tmp_path / "spend.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(spend) == 12
     for written in [out.read_text(encoding="utf-8"), *spend, capsys.readouterr().out]:
         assert KEY not in written
@@ -152,7 +191,7 @@ def test_smoke_stops_at_the_call_cap_and_says_so(
     report = json.loads(out.read_text(encoding="utf-8"))
     assert [c["status"] for c in report["cases"]] == ["ok", "call_cap", "call_cap", "call_cap"]
     assert report["calls"]["made"] == 4 and Decimal(report["cost_usd"]) == 0
-    assert not (tmp_path / "evals/spend.jsonl").exists()  # Gemini is free: nothing to record
+    assert not (tmp_path / "spend.jsonl").exists()  # Gemini is free: nothing to record
 
 
 def test_ask_prints_the_reply_and_the_trace(

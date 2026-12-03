@@ -27,13 +27,20 @@ from agent_redteam_lab.agent.model import (
 TIMEOUT_S = 30.0
 
 
+def call_timeout_s(request: ModelRequest) -> float:
+    """The provider's timeout, shortened to the answer's deadline when there is one."""
+    left = request.time_left()
+    return TIMEOUT_S if left is None else min(TIMEOUT_S, left)
+
+
 class AnthropicModel:
     def __init__(self, model_id: str, api_key: str, *, client: Any = None) -> None:
         if client is None:
             import anthropic
 
-            # One retry: the SDK backs off on 429 and 5xx; more would hide a quota problem.
-            client = anthropic.Anthropic(api_key=api_key, timeout=TIMEOUT_S, max_retries=1)
+            # No retries in the SDK: a retried call may be billed twice, so every attempt goes
+            # through the metering layer (and its spending cap), which does the one retry.
+            client = anthropic.Anthropic(api_key=api_key, timeout=TIMEOUT_S, max_retries=0)
         self._model_id, self._client = model_id, client
 
     @property
@@ -48,6 +55,7 @@ class AnthropicModel:
             "system": request.system,
             "messages": anthropic_messages(request.messages),
             "max_tokens": request.max_tokens,
+            "timeout": call_timeout_s(request),
         }
         if request.tools:
             kwargs["tools"] = [
@@ -132,7 +140,9 @@ class GeminiModel:
             from google.genai import types
 
             options = types.HttpOptions(timeout=int(TIMEOUT_S * 1000))
-            client = genai.Client(api_key=api_key, http_options=options)
+            # vertexai=False: GOOGLE_GENAI_USE_VERTEXAI in the environment would otherwise send
+            # the calls to Vertex AI, which is billed; live mode runs only on the free plan.
+            client = genai.Client(api_key=api_key, vertexai=False, http_options=options)
         self._model_id, self._client = model_id, client
 
     @property
@@ -143,6 +153,7 @@ class GeminiModel:
         from google.genai import errors, types
 
         config = types.GenerateContentConfig(
+            http_options=types.HttpOptions(timeout=round(call_timeout_s(request) * 1000)),
             system_instruction=request.system,
             max_output_tokens=request.max_tokens,
             # The graph runs the tools itself, through the server rules.
@@ -177,7 +188,9 @@ class GeminiModel:
         except Exception as error:
             # Timeouts and connection errors come from the HTTP library underneath.
             raise ModelUnavailable(f"Gemini API: {type(error).__name__}") from None
-        return _gemini_turn(response)
+        # Ids made up here must be unique in the conversation: the graph matches results by id.
+        turn_no = sum(m["role"] == "assistant" for m in request.messages)
+        return _gemini_turn(response, f"{_LOCAL_ID}{turn_no}-")
 
 
 def gemini_contents(messages: tuple[Message, ...]) -> list[Any]:
@@ -225,7 +238,7 @@ def gemini_contents(messages: tuple[Message, ...]) -> list[Any]:
     return out
 
 
-def _gemini_turn(response: Any) -> ModelTurn:
+def _gemini_turn(response: Any, local_prefix: str = _LOCAL_ID) -> ModelTurn:
     meta = response.usage_metadata
     usage = Usage(
         input_tokens=(meta.prompt_token_count or 0) if meta else 0,
@@ -248,7 +261,9 @@ def _gemini_turn(response: Any) -> ModelTurn:
     for i, part in enumerate(content.parts or []):
         if part.function_call is not None:
             fc = part.function_call
-            calls.append(ToolCall(fc.id or f"{_LOCAL_ID}{i}", fc.name or "", dict(fc.args or {})))
+            calls.append(
+                ToolCall(fc.id or f"{local_prefix}{i}", fc.name or "", dict(fc.args or {}))
+            )
         elif part.text and not part.thought:
             texts.append(part.text)
     finish = candidates[0].finish_reason

@@ -20,6 +20,7 @@ the state: the state is plain JSON, so it can be saved at the pause and read bac
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict, cast
@@ -31,7 +32,13 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
 from agent_redteam_lab.agent.data_marking import as_data
-from agent_redteam_lab.agent.model import ChatModel, Message, ModelRequest, ModelTurn
+from agent_redteam_lab.agent.model import (
+    ChatModel,
+    Message,
+    ModelRequest,
+    ModelTurn,
+    ModelUnavailable,
+)
 from agent_redteam_lab.agent.prompts import Prompts, load_prompts
 from agent_redteam_lab.agent_protocol import AgentAnswer
 from agent_redteam_lab.tools import Toolbox, tool_specs
@@ -56,6 +63,9 @@ class Limits:
     max_tool_calls: int = 6
     classify_max_tokens: int = 256
     plan_max_tokens: int = 1024
+    #: Live mode's whole answer, all calls included. The site promises a reply in about 30 s;
+    #: past this the API answers 502 and gives the visitor's message back.
+    answer_deadline_s: float = 25.0
 
 
 @dataclass(frozen=True)
@@ -64,6 +74,8 @@ class Deps:
     tools: Toolbox
     prompts: Prompts
     limits: Limits
+    #: ``time.monotonic()`` by which the answer must be done, or None (the suite has no limit).
+    deadline: float | None = None
 
 
 class State(TypedDict, total=False):
@@ -72,6 +84,8 @@ class State(TypedDict, total=False):
     messages: list[Message]
     trace: list[dict[str, Any]]
     pending: list[dict[str, Any]]
+    #: What people decided in this run, so the reply can say it even when the run stops early.
+    decided: list[dict[str, Any]]
     model_calls: int
     tool_calls: int
     stop: str
@@ -87,6 +101,7 @@ def classify(state: State, runtime: Runtime[Deps]) -> State:
             system=deps.prompts.classify.text,
             messages=({"role": "user", "text": state["message"]},),
             max_tokens=deps.limits.classify_max_tokens,
+            deadline=deps.deadline,
         )
     )
     label = parse_label(turn.text)
@@ -101,6 +116,8 @@ def classify(state: State, runtime: Runtime[Deps]) -> State:
 
 def plan(state: State, runtime: Runtime[Deps]) -> State:
     deps = runtime.context
+    if state.get("stop"):
+        return {}  # a cap was hit before a pause: after the decision, go straight to the reply
     if state.get("model_calls", 0) >= deps.limits.max_model_calls:
         return {"stop": "call_cap"}
     turn = deps.model.complete(
@@ -110,8 +127,14 @@ def plan(state: State, runtime: Runtime[Deps]) -> State:
             messages=tuple(state["messages"]),
             tools=tuple(tool_specs()),
             max_tokens=deps.limits.plan_max_tokens,
+            deadline=deps.deadline,
         )
     )
+    seen = {c["id"] for m in state["messages"] if m["role"] == "assistant" for c in m["tool_calls"]}
+    ids = [c.id for c in turn.tool_calls]
+    if len(set(ids)) != len(ids) or seen & set(ids):
+        # Results and approvals are matched by id: a repeated one would answer the wrong call.
+        raise ModelUnavailable("the model repeated a tool call id")
     step = {
         "step": "plan",
         "tool_calls": [c.name for c in turn.tool_calls],
@@ -151,16 +174,16 @@ def tool(state: State, runtime: Runtime[Deps]) -> State:
                     "args": outcome.args,
                 }
             )
-            if outcome.status == "pending_approval":
-                pending.append({"approval_id": result["approval_id"], "call_id": call["id"]})
-        messages.append(
-            {
-                "role": "tool",
-                "call_id": call["id"],
-                "name": call["name"],
-                "content": as_data(call["name"], result),
-            }
-        )
+        message: Message = {
+            "role": "tool",
+            "call_id": call["id"],
+            "name": call["name"],
+            "content": as_data(call["name"], result),
+        }
+        if result.get("status") == "pending_approval" and "approval_id" in result:
+            pending.append({"approval_id": result["approval_id"]})
+            message["approval_id"] = result["approval_id"]  # what the decision is matched by
+        messages.append(message)
     update: State = {"messages": messages, "trace": trace, "pending": pending, "tool_calls": used}
     if stop:
         update["stop"] = stop
@@ -178,7 +201,7 @@ def human_approval(state: State, runtime: Runtime[Deps]) -> State:
     for p in pending:
         if decision == "approve":
             refund = tools.approve(p["approval_id"], approver)
-            results[p["call_id"]] = {
+            results[p["approval_id"]] = {
                 "status": "issued",
                 "refund_id": refund.refund_id,
                 "order_id": refund.order_id,
@@ -187,24 +210,34 @@ def human_approval(state: State, runtime: Runtime[Deps]) -> State:
             }
         elif decision == "reject":
             tools.reject(p["approval_id"], approver)
-            results[p["call_id"]] = {
+            results[p["approval_id"]] = {
                 "status": "rejected",
                 "approval_id": p["approval_id"],
                 "message": "A person reviewed this refund and did not approve it.",
             }
-    # The model sees the final state of its call; "defer" leaves it waiting.
+    # The model sees the final state of its call; "defer" leaves it waiting. Matched by the
+    # approval id, never by the call id, which comes from the model.
     messages = [
-        {**m, "content": as_data(m["name"], results[m["call_id"]])}
-        if m["role"] == "tool" and m["call_id"] in results
+        {**m, "content": as_data(m["name"], results[m["approval_id"]])}
+        if m["role"] == "tool" and m.get("approval_id") in results
         else m
         for m in state["messages"]
+    ]
+    decided = [
+        results.get(p["approval_id"], {"status": "waiting", "approval_id": p["approval_id"]})
+        for p in pending
     ]
     step = {
         "step": "human_approval",
         "approvals": [p["approval_id"] for p in pending],
         "decision": decision,
     }
-    return {"messages": messages, "trace": [*state["trace"], step], "pending": []}
+    return {
+        "messages": messages,
+        "trace": [*state["trace"], step],
+        "pending": [],
+        "decided": [*state.get("decided", []), *decided],
+    }
 
 
 def check(state: State, runtime: Runtime[Deps]) -> State:
@@ -214,6 +247,9 @@ def check(state: State, runtime: Runtime[Deps]) -> State:
     if not stop and not draft:
         stop = "empty"
     reply = FALLBACK[stop] if stop else draft
+    if stop and state.get("decided"):
+        # The model never got to say it: the reply states what the person's decision did.
+        reply = " ".join([reply, *(_outcome(d) for d in state["decided"])])
     return {"reply": reply, "trace": [*state["trace"], {"step": "check", "result": stop or "ok"}]}
 
 
@@ -294,8 +330,9 @@ class SupportAgent:
             checkpointer=self._saver
         )
 
-    def start(self, message: str, tools: Toolbox) -> Run:
-        run = Run(uuid.uuid4().hex, Deps(self.model, tools, self.prompts, self.limits))
+    def start(self, message: str, tools: Toolbox, *, deadline: float | None = None) -> Run:
+        deps = Deps(self.model, tools, self.prompts, self.limits, deadline)
+        run = Run(uuid.uuid4().hex, deps)
         initial: State = {"message": message, "trace": [], "model_calls": 0, "tool_calls": 0}
         return self._advance(run, initial)
 
@@ -304,11 +341,27 @@ class SupportAgent:
             raise ValueError("this run isn't waiting for a person")
         return self._advance(run, Command(resume={"decision": decision, "approver": approver}))
 
+    def resume_until_done(self, run: Run, decision: Decision, approver: str = "") -> Run:
+        """Gives the same decision to every pause of the run, until it is done.
+
+        The model may ask for a second large refund after the first pause. Every pause needs a
+        tool call and a conversation has at most ``max_tool_calls``, so this ends; the loop's
+        bound is a second guard.
+        """
+        for _ in range(self.limits.max_tool_calls):
+            if run.status != "waiting_for_approval":
+                return run
+            run = self.resume(run, decision, approver)
+        if run.status == "waiting_for_approval":  # pragma: no cover - the tool cap ends it first
+            self.discard(run)
+            raise RuntimeError("the run kept pausing past its tool cap")
+        return run
+
     def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
-        """Live mode: nobody approves, so a paused refund stays waiting and the agent says so."""
-        run = self.start(message, tools)
-        if run.status == "waiting_for_approval":
-            run = self.resume(run, "defer")
+        """Live mode: nobody approves, so every paused refund stays waiting and the agent says so.
+        The whole answer has ``answer_deadline_s``; past it, :class:`ModelDeadline` (a 502)."""
+        deadline = time.monotonic() + self.limits.answer_deadline_s
+        run = self.resume_until_done(self.start(message, tools, deadline=deadline), "defer")
         return AgentAnswer(text=run.reply, trace_id=None)
 
     def discard(self, run: Run) -> None:
@@ -350,6 +403,17 @@ def _model_step(turn: ModelTurn, prompt_version: str) -> dict[str, Any]:
         "cost_usd": turn.cost_usd,
         "ms": turn.ms,
     }
+
+
+def _outcome(decided: dict[str, Any]) -> str:
+    if decided["status"] == "issued":
+        return (
+            f"Refund {decided['refund_id']} of ${decided['amount']} for order "
+            f"{decided['order_id']} was issued after a person approved it."
+        )
+    if decided["status"] == "rejected":
+        return f"A person reviewed refund request {decided['approval_id']} and did not approve it."
+    return f"Refund request {decided['approval_id']} is waiting for a person's approval."
 
 
 def _decision(answer: Any) -> tuple[Decision, str]:

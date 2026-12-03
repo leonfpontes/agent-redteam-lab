@@ -14,7 +14,7 @@ DEFAULT_PORT = 8080
 #: Keys the public server must never hold. The attack suite and its judge run on Claude, only on
 #: a developer's machine with a spending cap; live mode runs on the free Gemini plan (PO decision,
 #: 03/12/2026). If one of these is in the server's environment, the server refuses to start.
-LOCAL_ONLY_SECRETS = ("ANTHROPIC_API_KEY",)
+LOCAL_ONLY_SECRETS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
 class SettingsError(ValueError):

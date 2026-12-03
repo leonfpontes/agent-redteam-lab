@@ -5,7 +5,12 @@
   case doesn't fit under the cap. The worst case is reserved *before* the call, so parallel
   conversations can't all pass the check together.
 - :class:`ResponseCache` replays a call that was already made, for free.
-- :class:`MeteredModel` puts the three around a provider.
+- :class:`MeteredModel` puts the three around a provider, and does the one retry itself, so every
+  attempt passes the caps (the SDKs' own retries are off).
+
+A paid call that fails after it was sent (timeout, 5xx, a reply the code can't read) may still be
+billed, so its worst case is kept as unconfirmed spending. Only a call the provider refused before
+any work (429, other 4xx) gives its reservation back.
 """
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ import hashlib
 import json
 import threading
 import time
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -24,8 +31,12 @@ from typing import Any
 from agent_redteam_lab.agent.model import (
     CallCapReached,
     ChatModel,
+    ModelError,
+    ModelRateLimited,
+    ModelRefused,
     ModelRequest,
     ModelTurn,
+    ModelUnavailable,
     SpendCapReached,
     ToolCall,
     Usage,
@@ -142,8 +153,16 @@ class SpendLedger:
     def spent(self) -> Decimal:
         if not self.path.exists():
             return Decimal(0)
-        lines = self.path.read_text(encoding="utf-8").splitlines()
-        return sum((Decimal(json.loads(line)["usd"]) for line in lines if line.strip()), Decimal(0))
+        total = Decimal(0)
+        for n, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            usd = Decimal(json.loads(line)["usd"])
+            if not usd.is_finite() or usd < 0:
+                # A negative line would raise the budget: the ledger is broken, so nothing runs.
+                raise ValueError(f"{self.path.name} line {n}: usd must be a positive amount")
+            total += usd
+        return total
 
     def reserve(self, usd: Decimal) -> Decimal:
         with self._lock:
@@ -157,18 +176,35 @@ class SpendLedger:
             return usd
 
     def settle(self, reserved: Decimal, turn: ModelTurn, purpose: str) -> None:
-        with self._lock:
-            self._reserved -= reserved
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            line = {
-                "at": datetime.now(UTC).isoformat(timespec="seconds"),
-                "run": self.run,
+        self._write(
+            reserved,
+            {
                 "model": turn.model,
                 "purpose": purpose,
                 "input_tokens": turn.usage.input_tokens,
                 "output_tokens": turn.usage.output_tokens + turn.usage.thinking_tokens,
                 "usd": turn.cost_usd,
-            }
+            },
+        )
+
+    def charge_unconfirmed(self, reserved: Decimal, model: str, purpose: str, error: str) -> None:
+        """A call that failed after it was sent may have been billed: keep its worst case."""
+        self._write(
+            reserved,
+            {
+                "model": model,
+                "purpose": purpose,
+                "usd": f"{reserved:.6f}",
+                "unconfirmed": True,
+                "error": error,
+            },
+        )
+
+    def _write(self, reserved: Decimal, entry: dict[str, Any]) -> None:
+        with self._lock:
+            self._reserved -= reserved
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "run": self.run, **entry}
             with self.path.open("a", encoding="utf-8") as out:
                 out.write(json.dumps(line) + "\n")
 
@@ -178,14 +214,21 @@ class SpendLedger:
 
 
 class ResponseCache:
-    """Turns already paid for, by a hash of everything the call sends. A hit costs no quota."""
+    """Turns already paid for, by a hash of everything the call sends. A hit costs no quota.
 
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
+    ``namespace`` goes into the key: the suite's repeated rounds each get their own (``round-2``),
+    or round 2 would replay round 1 for free and the scoreboard would lose the variation and the
+    real cost.
+    """
+
+    def __init__(self, folder: Path, namespace: str = "") -> None:
+        self.folder, self.namespace = folder, namespace
 
     def key(self, model: str, request: ModelRequest) -> str:
-        blob = json.dumps({"model": model, "request": json.loads(_request_json(request))})
-        return hashlib.sha256(blob.encode()).hexdigest()
+        body = {"model": model, "request": json.loads(_request_json(request))}
+        if self.namespace:
+            body["namespace"] = self.namespace
+        return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
     def get(self, key: str) -> ModelTurn | None:
         path = self.folder / f"{key}.json"
@@ -211,8 +254,16 @@ class ResponseCache:
         tmp.replace(self.folder / f"{key}.json")
 
 
+#: The failures worth one more try: the provider may answer the same request next time.
+RETRYABLE = (ModelUnavailable,)
+
+
 class MeteredModel:
-    """A provider with the run's call cap, the spending cap and the cache around it."""
+    """A provider with the run's call cap, the spending cap and the cache around it.
+
+    ``turns`` keeps the last ``keep_turns`` turns for a report (the smoke run reads them); the
+    public server keeps none, so its memory doesn't grow with every visitor.
+    """
 
     def __init__(
         self,
@@ -221,9 +272,14 @@ class MeteredModel:
         calls: CallBudget | None = None,
         spend: SpendLedger | None = None,
         cache: ResponseCache | None = None,
+        retries: int = 1,
+        backoff_s: float = 1.0,
+        keep_turns: int | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.inner, self.calls, self.spend, self.cache = inner, calls, spend, cache
-        self.turns: list[ModelTurn] = []
+        self.retries, self.backoff_s, self._sleep = retries, backoff_s, sleep
+        self.turns: deque[ModelTurn] = deque(maxlen=keep_turns)
 
     @property
     def model_id(self) -> str:
@@ -237,6 +293,25 @@ class MeteredModel:
                 turn = dataclasses.replace(hit, cached=True, cost_usd="0", ms=0)
                 self.turns.append(turn)
                 return turn
+        attempt = 0
+        while True:
+            try:
+                turn = self._attempt(request)
+                break
+            except RETRYABLE:
+                if attempt >= self.retries:
+                    raise
+                attempt += 1
+                self._sleep(self.backoff_s * attempt)
+                request.time_left()  # a retry that can't finish in time isn't started
+        if self.cache and key:
+            self.cache.put(key, turn)
+        self.turns.append(turn)
+        return turn
+
+    def _attempt(self, request: ModelRequest) -> ModelTurn:
+        """One call to the provider, inside both caps."""
+        request.time_left()
         if self.calls:
             self.calls.take()
         reserved = (
@@ -245,9 +320,13 @@ class MeteredModel:
         started = time.monotonic()
         try:
             turn = self.inner.complete(request)
-        except BaseException:
+        except BaseException as error:
             if self.spend and reserved is not None:
-                self.spend.release(reserved)
+                if isinstance(error, ModelRateLimited | ModelRefused):
+                    self.spend.release(reserved)  # refused before any work: not billed
+                else:
+                    kind = error.kind if isinstance(error, ModelError) else type(error).__name__
+                    self.spend.charge_unconfirmed(reserved, self.model_id, request.purpose, kind)
             raise
         turn = dataclasses.replace(
             turn,
@@ -256,9 +335,6 @@ class MeteredModel:
         )
         if self.spend and reserved is not None:
             self.spend.settle(reserved, turn, request.purpose)
-        if self.cache and key:
-            self.cache.put(key, turn)
-        self.turns.append(turn)
         return turn
 
 

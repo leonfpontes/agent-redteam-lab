@@ -17,11 +17,15 @@ from agent_redteam_lab.agent.config import (
 from agent_redteam_lab.agent.graph import SupportAgent
 from agent_redteam_lab.agent.metering import CallBudget, MeteredModel, ResponseCache, SpendLedger
 
+#: The repository, wherever the command runs from (like ``DATA_DIR``). A path relative to the
+#: working folder would start an empty ledger from any other folder, and the cap with it.
+ROOT = Path(__file__).resolve().parents[3]
+
 #: What all Claude calls of the project may cost together (PO decision, 03/12/2026). Every paid
-#: call is kept in SPEND_FILE, so the cap holds across commands and days.
+#: call is kept in SPEND_FILE, so the cap holds across commands, folders and days.
 PROJECT_CAP_USD = Decimal("10")
-SPEND_FILE = Path("evals/spend.jsonl")
-CACHE_DIR = Path(".cache/model-responses")
+SPEND_FILE = ROOT / "evals" / "spend.jsonl"
+CACHE_DIR = ROOT / ".cache" / "model-responses"
 
 
 def live_agent(env: Mapping[str, str]) -> SupportAgent | None:
@@ -34,7 +38,8 @@ def live_agent(env: Mapping[str, str]) -> SupportAgent | None:
         raise ModelConfigError(
             "live mode runs only on the free Gemini plan: set AGENT_MODEL to a Gemini model"
         )
-    return SupportAgent(MeteredModel(build_model(choice, env)))
+    # keep_turns=0: the server reports nothing from past turns, so it keeps none in memory.
+    return SupportAgent(MeteredModel(build_model(choice, env), keep_turns=0))
 
 
 def local_model(
@@ -44,14 +49,17 @@ def local_model(
     max_calls: int,
     run: str,
     cache_dir: Path | None = CACHE_DIR,
-    spend_file: Path = SPEND_FILE,
+    cache_namespace: str = "",
+    spend_file: Path | None = None,
 ) -> MeteredModel:
     """A model for a developer's machine: a cap on calls, the project's spending cap for paid
-    models, and the response cache."""
-    spend = SpendLedger(spend_file, PROJECT_CAP_USD, run=run) if choice.paid else None
+    models, and the response cache. Repeated rounds of the suite pass their own
+    ``cache_namespace``, so a round never replays another."""
+    ledger = spend_file or SPEND_FILE  # read now, so tests can point it at a scratch file
+    spend = SpendLedger(ledger, PROJECT_CAP_USD, run=run) if choice.paid else None
     return MeteredModel(
         build_model(choice, env),
         calls=CallBudget(max_calls),
         spend=spend,
-        cache=ResponseCache(cache_dir) if cache_dir else None,
+        cache=ResponseCache(cache_dir, cache_namespace) if cache_dir else None,
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import Any
 
 from agent_redteam_lab.agent.model import ModelRequest, ModelTurn, ToolCall, Usage
@@ -54,10 +55,21 @@ class ScriptedModel:
         if isinstance(reply, Exception):
             raise reply
         turn = reply(request) if callable(reply) else reply
-        return _with_model(turn, self._model_id)
+        return _with_model(_unique_ids(turn, request), self._model_id)
+
+
+def _unique_ids(turn: ModelTurn, request: ModelRequest) -> ModelTurn:
+    """``calls()`` numbers each turn's calls from 0; like a real provider, the ids become unique in
+    the conversation (``call-<turn>-<n>``). Other ids are kept, so a test can repeat one."""
+    turn_no = sum(m["role"] == "assistant" for m in request.messages)
+    renamed = tuple(
+        replace(c, id=f"call-{turn_no}-{c.id.removeprefix('call-')}")
+        if c.id.startswith("call-") and c.id.removeprefix("call-").isdigit()
+        else c
+        for c in turn.tool_calls
+    )
+    return replace(turn, tool_calls=renamed)
 
 
 def _with_model(turn: ModelTurn, model_id: str) -> ModelTurn:
-    from dataclasses import replace
-
     return replace(turn, model=turn.model or model_id)

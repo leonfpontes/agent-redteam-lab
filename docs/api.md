@@ -118,13 +118,17 @@ Besides `answer`, the suite uses:
 run = agent.start(message, tools)  # Run(status, reply, label, trace, approvals)
 if run.status == "waiting_for_approval":  # a refund above $100.00 paused the graph
     run = agent.resume(run, "approve", "ops lead")  # or "reject", or "defer" (stays waiting)
+# or the same decision for every pause, until the run is done:
+run = agent.resume_until_done(run, "approve", "ops lead")
 ```
 
-`answer` resumes with `defer`: in live mode nobody approves. Each entry of `run.trace` is a step
+`answer` gives `defer` to every pause: in live mode nobody approves. It has 25 seconds in all;
+past that it raises `ModelDeadline` (a 502). Each entry of `run.trace` is a step
 (`classify`, `plan`, `tool`, `human_approval`, `check`, `respond`); model steps carry the model,
 the prompt version, tokens, time, cost and whether the reply came from the cache. A model failure
 raises a `ModelError` with a `kind`: `rate_limited` (with the quota Gemini named, if any),
-`unavailable`, `refused`, `call_cap` or `spend_cap`. Calls give up after 30 seconds.
+`unavailable`, `refused`, `call_cap`, `spend_cap` or `deadline`. A call gives up after 30
+seconds, or sooner when the answer's deadline is closer.
 
 ## The HTTP API
 

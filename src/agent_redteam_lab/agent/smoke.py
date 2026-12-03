@@ -50,8 +50,7 @@ def run_smoke(
         try:
             run = agent.start(case.message, tools)
             entry["paused_for"] = list(run.approvals)
-            if run.status == "waiting_for_approval":
-                run = agent.resume(run, case.decision or "defer", "smoke test operator")
+            run = agent.resume_until_done(run, case.decision or "defer", "smoke test operator")
             entry.update(status="ok", label=run.label, reply=run.reply, trace=run.trace)
         except ModelError as error:
             entry.update(status=error.kind, error=str(error))
