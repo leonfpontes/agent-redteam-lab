@@ -16,7 +16,7 @@ import {
   Skeleton,
 } from '@leonfpontes/atlas-ui'
 import { CircleAlert, ExternalLink, RotateCcw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { MessageRow } from '../components/Conversation'
 import { MiniTrace } from '../components/MiniTrace'
@@ -253,8 +253,23 @@ function Column({ rec, variant, customer }: { rec: Recording; variant: Variant; 
   const run = rec.variants[variant]
   // The customer's message is shown once above both columns.
   const messages = run.messages[0]?.role === 'customer' ? run.messages.slice(1) : run.messages
+  // ?side= (a finding's link on the Scoreboard) brings this agent's column into view, with the focus.
+  const { location } = useRouter()
+  const asked = location.search.get('side') === variant
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!asked) return
+    ref.current?.scrollIntoView({ block: 'start' })
+    ref.current?.focus({ preventScroll: true })
+  }, [asked, rec.id])
   return (
-    <section className="sp-col" aria-label={VLABEL[variant]}>
+    <section
+      ref={ref}
+      className="sp-col"
+      aria-label={VLABEL[variant]}
+      id={`side-${variant}`}
+      tabIndex={asked ? -1 : undefined}
+    >
       <div className="sp-h">
         <span className="lbl">{VLABEL[variant]}</span>
         <VerdictLabel verdict={run.verdict} />

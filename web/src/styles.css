@@ -960,6 +960,62 @@
 .sb-legend i.on {
   background: var(--primary);
 }
+/* A finding's link opens Attacks on one side: the column stops below the sticky top bar. */
+.sp-col {
+  scroll-margin-top: 72px;
+}
+/* findings[]: after the headline, before the table; not drawn when there is none (DESIGN.md, Findings) */
+.findings {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  padding: 16px 20px;
+  margin-bottom: 24px;
+}
+.findings h2 {
+  font: 600 14px/1.3 var(--font-sans);
+  margin: 0 0 10px;
+}
+.findings ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.findings li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.findings li > svg {
+  margin-top: 3px;
+}
+.findings p {
+  margin: 0;
+  font: 400 14px/1.5 var(--font-sans);
+}
+.fd-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  margin: 8px 0 0 5px;
+}
+.fd-case {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  font: 500 13px var(--font-sans);
+  color: var(--primary);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .fd-case {
+    min-height: 44px;
+  }
+}
 /* An inconclusive verdict under a category: it counts against the agent (DESIGN.md, Third verdict). */
 .inc {
   display: flex;

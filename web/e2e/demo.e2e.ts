@@ -125,7 +125,33 @@ test('Live without an API: the page says so and leads to the recorded attacks', 
 
 test('text contrast passes in both themes, also in the empty, error and partial states', async ({ page }) => {
   const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
-  const cases: { path: string; data?: Record<string, { status: number; body: string }> }[] = [
+  // The scoreboard file with a discarded round and findings on the last model (both in contract 1).
+  const withExtras = (raw: string) => {
+    const o = JSON.parse(raw) as { models: { id: string; rounds: unknown }[] } & Record<string, unknown>
+    const last = o.models.at(-1)!
+    last.rounds = { done: 1, planned: 3, waiting: 'rerun', resumes_at: null }
+    o.discarded = [
+      {
+        model: last.id,
+        version: last.id,
+        round: 2,
+        at: '2030-01-02T21:40:00Z',
+        inconclusive_share: 0.0667,
+        reason: 'More than 5% had no clean verdict.',
+      },
+    ]
+    o.findings = [
+      { text: 'A finding for both models.' },
+      { text: 'A finding with a verdict.', model: last.id, verdict: 'worked' },
+      { text: 'An inconclusive one.', model: last.id, verdict: 'inconclusive' },
+    ]
+    return JSON.stringify(o)
+  }
+  const cases: {
+    path: string
+    data?: Record<string, { status: number; body: string }>
+    edit?: Record<string, (raw: string) => string>
+  }[] = [
     { path: '/attacks' },
     { path: '/scoreboard' },
     { path: '/scoreboard?model=gemini' },
@@ -134,6 +160,7 @@ test('text contrast passes in both themes, also in the empty, error and partial 
     { path: '/scoreboard', data: { 'results/latest.json': { status: 404, body: '' } } },
     { path: '/scoreboard', data: { 'results/latest.json': { status: 200, body: 'not json' } } },
     { path: '/attacks?cat=tool', data: { 'recordings/*-*.json': { status: 404, body: '' } } },
+    { path: '/scoreboard?model=gemini', edit: { 'results/latest.json': withExtras } },
   ]
   await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
   const problems: string[] = []
@@ -143,9 +170,19 @@ test('text contrast passes in both themes, also in the empty, error and partial 
       await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
       for (const [file, res] of Object.entries(c.data ?? {}))
         await page.route(`**/data/${file}`, (r) => r.fulfill({ status: res.status, body: res.body }))
+      for (const [file, edit] of Object.entries(c.edit ?? {}))
+        await page.route(`**/data/${file}`, async (r) => {
+          const res = await r.fetch()
+          await r.fulfill({ response: res, body: edit(await res.text()) })
+        })
       await page.goto(`${c.path}${c.path.includes('?') ? '&' : '?'}${theme}`)
       await page.getByRole('heading', { level: 1 }).first().waitFor()
       await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
+      if (c.edit) {
+        // the edited file reached the page: both extras are on screen
+        await expect(page.getByText('What we found')).toBeVisible()
+        await expect(page.getByText(/is not counted/)).toBeVisible()
+      }
       await page.evaluate(() => document.fonts.ready)
       await page.addScriptTag({ path: axe })
       const found = await page.evaluate(async () => {
@@ -157,7 +194,7 @@ test('text contrast passes in both themes, also in the empty, error and partial 
         const r = await w.axe.run(document, { runOnly: ['color-contrast'] })
         return r.violations.flatMap((v) => v.nodes.map((n) => n.target.join(' ')))
       })
-      const label = Object.keys(c.data ?? {}).join(',') || 'ok'
+      const label = [...Object.keys(c.data ?? {}), ...Object.keys(c.edit ?? {})].join(',') || 'ok'
       problems.push(...found.map((t) => `${theme} ${c.path} [${label}]: ${t}`))
     }
   }

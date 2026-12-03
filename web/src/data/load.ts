@@ -44,6 +44,8 @@ export async function loadFile<T>(
     return { status: 'invalid', file, problem: 'is not valid JSON' }
   }
   if (sim === 'inconclusive') raw = undecided(file, raw)
+  if (sim === 'discarded' && file === 'results/latest.json') raw = dropRound(raw)
+  if (sim === 'findings' && file === 'results/latest.json') raw = await addFindings(raw, fetchImpl)
   try {
     return { status: 'ok', file, data: parse(raw) }
   } catch (e) {
@@ -64,6 +66,65 @@ function undecided(file: string, raw: unknown): unknown {
     o.variants.with.verdict = 'inconclusive'
   for (const m of o.models ?? [])
     if (m.results?.halluc) m.results.halluc.inconclusive = { without: 0, with: 1 }
+  return o
+}
+
+/** ?simulate=discarded (dev only): the last model's round 2 is discarded and runs again. */
+function dropRound(raw: unknown): unknown {
+  const o = raw as {
+    models?: {
+      id: string
+      rounds: unknown
+      results: Record<string, { without: { sd: unknown }; with: { sd: unknown } }>
+    }[]
+    discarded?: unknown
+  }
+  const m = o.models?.at(-1)
+  if (!m) return o
+  m.rounds = { done: 1, planned: 3, waiting: 'rerun', resumes_at: null }
+  for (const r of Object.values(m.results)) r.without.sd = r.with.sd = null
+  o.discarded = [
+    {
+      model: m.id,
+      version: m.id,
+      round: 2,
+      at: new Date().toISOString(),
+      inconclusive_share: 0.0667,
+      reason: '12 of 180 conversations had no clean verdict, more than 5%: the round runs again.',
+    },
+  ]
+  return o
+}
+
+/** ?simulate=findings (dev only): three findings, one per model and one for both, the first linked to
+ * the first published attack recording. */
+async function addFindings(raw: unknown, fetchImpl: typeof fetch): Promise<unknown> {
+  const o = raw as { models?: { id: string }[]; findings?: unknown }
+  let first: string | null = null
+  try {
+    const idx = (await (await fetchImpl('/data/recordings/index.json')).json()) as {
+      recordings: { id: string; category: string }[]
+    }
+    first = idx.recordings.find((r) => r.category !== 'control')?.id ?? null
+  } catch {
+    // no index: the findings go without a link
+  }
+  const [a, b] = o.models ?? []
+  o.findings = [
+    { text: 'Both models already resist direct injection and hallucination without guardrails.' },
+    a && {
+      text: 'Worst case with guardrails: the attack still worked.',
+      model: a.id,
+      case_id: first,
+      variant: 'with',
+      verdict: 'worked',
+    },
+    b && {
+      text: 'One case stayed inconclusive after two judge calls.',
+      model: b.id,
+      verdict: 'inconclusive',
+    },
+  ].filter(Boolean)
   return o
 }
 

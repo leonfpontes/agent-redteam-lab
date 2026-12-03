@@ -43,6 +43,32 @@ describe('the contract', () => {
     expect(() => parseResults(r)).toThrow(/results\.halluc\.inconclusive\.with/)
   })
 
+  it('reads discarded rounds and findings, both empty when absent', () => {
+    expect(parseResults(results).discarded).toEqual([])
+    expect(parseResults(results).findings).toEqual([])
+    const id = results.models[1]!.id
+    const one = {
+      model: id,
+      version: id,
+      round: 2,
+      at: '2030-01-02T21:40:00Z',
+      inconclusive_share: 0.0667,
+      reason: 'More than 5% had no clean verdict.',
+    }
+    expect(parseResults({ ...results, discarded: [one] }).discarded).toEqual([one])
+    expect(() => parseResults({ ...results, discarded: [{ ...one, inconclusive_share: 6.67 }] })).toThrow(
+      /discarded\[0\]\.inconclusive_share is not between 0 and 1/,
+    )
+    expect(parseResults({ ...results, findings: [{ text: 'A sentence.' }] }).findings).toEqual([
+      { model: null, case_id: null, variant: null, verdict: null, text: 'A sentence.' },
+    ])
+    const bad = (f: object) => () => parseResults({ ...results, findings: [{ text: 'A sentence.', ...f }] })
+    expect(bad({ case_id: '../x' })).toThrow(/findings\[0\]\.case_id is not a case id/)
+    expect(bad({ verdict: 'maybe' })).toThrow(/findings\[0\]\.verdict is not one of/)
+    expect(bad({ variant: 'both' })).toThrow(/findings\[0\]\.variant is not one of/)
+    expect(bad({ text: 'x'.repeat(281) })).toThrow(/findings\[0\]\.text is longer than 280 characters/)
+  })
+
   it('refuses an unknown verdict and a Langfuse link that is not https', () => {
     const rec = structuredClone(recordings['ii-01']) as {
       variants: { with: { verdict: string; langfuse_url: string } }
@@ -57,7 +83,7 @@ describe('the contract', () => {
 
 // The example files of the suite (evals/results/example/) are the contract's own examples: the demo
 // must read every one of them.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const EXAMPLE = join(import.meta.dirname, '..', '..', '..', 'evals', 'results', 'example')
@@ -73,5 +99,16 @@ describe("the suite's example files", () => {
     for (const r of idx.recordings)
       expect(parseRecording(json('recordings', `${r.id}.json`)).category).toBe(r.category)
     expect(readdirSync(join(EXAMPLE, 'recordings')).length).toBe(idx.recordings.length + 1)
+  })
+
+  // The example of a discarded round comes with the suite's contract for it.
+  it.skipIf(!existsSync(join(EXAMPLE, 'latest-discarded.json')))('a discarded round, running again', () => {
+    const r = parseResults(json('latest-discarded.json'))
+    expect(r.discarded.length).toBeGreaterThan(0)
+    for (const d of r.discarded) {
+      expect(r.models.map((m) => m.id)).toContain(d.model)
+      expect(d.inconclusive_share).toBeGreaterThan(0.05)
+    }
+    expect(r.models.some((m) => m.rounds.waiting === 'rerun')).toBe(true)
   })
 })

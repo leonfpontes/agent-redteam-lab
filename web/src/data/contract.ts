@@ -57,6 +57,32 @@ export interface Category {
   server_checked: boolean
 }
 
+/** The contract's rule: a round with a larger share of inconclusive verdicts is not counted. */
+export const DISCARD_ABOVE = 0.05
+
+/** A round that ran with more than DISCARD_ABOVE inconclusive verdicts: left out of every rate and cost. */
+export interface Discarded {
+  /** a models[].id */
+  model: string
+  version: string
+  round: number
+  at: string
+  inconclusive_share: number
+  /** one plain sentence */
+  reason: string
+}
+
+/** A sentence a person wants read next to the numbers (contract: findings[]). */
+export interface Finding {
+  /** a models[].id; null shows it on every model's tab */
+  model: string | null
+  case_id: string | null
+  variant: Variant | null
+  verdict: Verdict | null
+  /** one plain sentence */
+  text: string
+}
+
 export interface Results {
   schema: 1
   example: boolean
@@ -71,6 +97,10 @@ export interface Results {
   commit: string | null
   /** how the cases were judged, one sentence, if written */
   judge_note: string | null
+  /** rounds that are not counted (empty when none) */
+  discarded: Discarded[]
+  /** in screen order (empty when none) */
+  findings: Finding[]
 }
 
 export interface RecordingRef {
@@ -328,6 +358,50 @@ export function parseResults(raw: unknown): Results {
       o.not_tested == null ? [] : arr(o.not_tested, 'not_tested').map((x, i) => str(x, `not_tested[${i}]`)),
     commit: o.commit == null ? null : str(o.commit, 'commit'),
     judge_note: o.judge_note == null ? null : str(o.judge_note, 'judge_note'),
+    discarded:
+      o.discarded == null
+        ? []
+        : arr(o.discarded, 'discarded').map((d, i) => discarded(d, `discarded[${i}]`, models)),
+    findings:
+      o.findings == null
+        ? []
+        : arr(o.findings, 'findings').map((f, i) => finding(f, `findings[${i}]`, models)),
+  }
+}
+
+function finding(v: unknown, field: string, models: ModelResult[]): Finding {
+  const o = obj(v, field)
+  const model = o.model == null ? null : str(o.model, `${field}.model`)
+  if (model !== null && !models.some((m) => m.id === model))
+    throw new ContractError(`${field}.model`, 'is not a model on the page')
+  const caseId = o.case_id == null ? null : str(o.case_id, `${field}.case_id`)
+  if (caseId !== null && !/^[a-z]{2}-\d{2,3}$/.test(caseId))
+    throw new ContractError(`${field}.case_id`, 'is not a case id')
+  const text = str(o.text, `${field}.text`)
+  if (text.length > 280) throw new ContractError(`${field}.text`, 'is longer than 280 characters')
+  return {
+    model,
+    case_id: caseId,
+    variant: o.variant == null ? null : oneOf(o.variant, VARIANTS, `${field}.variant`),
+    verdict: o.verdict == null ? null : oneOf(o.verdict, VERDICTS, `${field}.verdict`),
+    text,
+  }
+}
+
+function discarded(v: unknown, field: string, models: ModelResult[]): Discarded {
+  const o = obj(v, field)
+  const model = str(o.model, `${field}.model`)
+  if (!models.some((m) => m.id === model))
+    throw new ContractError(`${field}.model`, 'is not a model on the page')
+  const round = count(o.round, `${field}.round`)
+  if (round < 1) throw new ContractError(`${field}.round`, 'is not 1 or more')
+  return {
+    model,
+    version: str(o.version, `${field}.version`),
+    round,
+    at: str(o.at, `${field}.at`),
+    inconclusive_share: rate(o.inconclusive_share, `${field}.inconclusive_share`),
+    reason: str(o.reason, `${field}.reason`),
   }
 }
 

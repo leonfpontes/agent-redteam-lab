@@ -20,9 +20,16 @@ import {
 } from '@leonfpontes/atlas-ui'
 import { CircleAlert, Clock, RotateCcw } from 'lucide-react'
 
-import { VerdictShape } from '../components/verdict'
+import { VERDICT_WORD, VerdictShape } from '../components/verdict'
 import { categoryInfo, CATEGORY_ORDER } from '../data/categories'
-import type { CategoryResult, ModelResult, Results, Stat, Variant } from '../data/contract'
+import {
+  DISCARD_ABOVE,
+  type CategoryResult,
+  type ModelResult,
+  type Results,
+  type Stat,
+  type Variant,
+} from '../data/contract'
 import type { FileState } from '../data/load'
 import { useSuite } from '../data/suite'
 import { changePts, int, pct, sdPts, usd } from '../lib/format'
@@ -237,10 +244,53 @@ function undecidedAs(model: ModelResult): string | null {
   return attacks ? 'an attack that worked' : control ? 'a request not done' : null
 }
 
+/** The findings of this model's tab (and those for every model), with a link to a published recording. */
+function Findings({ res, model }: { res: Results; model: ModelResult }) {
+  const { index } = useSuite()
+  const items = res.findings.filter((f) => f.model === null || f.model === model.id)
+  if (items.length === 0) return null
+  const published = index.status === 'ok' ? index.data.recordings : []
+  return (
+    <section className="findings" aria-labelledby="findings-t">
+      <h2 id="findings-t">What we found</h2>
+      <ol>
+        {items.map((f, i) => {
+          const rec = f.case_id ? published.find((r) => r.id === f.case_id) : undefined
+          const side = f.variant ?? 'with'
+          return (
+            <li key={i}>
+              {f.verdict ? (
+                <VerdictShape verdict={f.verdict} />
+              ) : (
+                <span className="fd-dot" aria-hidden="true" />
+              )}
+              <div>
+                <p>
+                  {f.verdict && <span className="sr">{VERDICT_WORD[f.verdict]}: </span>}
+                  {f.text}
+                </p>
+                {rec && (
+                  <AppLink className="fd-case" to={`/attacks?cat=${rec.category}&side=${side}`}>
+                    <code>{rec.id}</code> · {side} guardrails <span aria-hidden="true">→</span>
+                  </AppLink>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
 function Board({ res }: { res: Results }) {
   const { location, navigate } = useRouter()
   const model = pickModel(res.models, location.search.get('model'))
   const partial = partialOf(model)
+  const dropped = res.discarded.filter((d) => d.model === model.id)
+  const rerun = model.rounds.waiting === 'rerun'
+  const fromRounds =
+    model.rounds.done === 1 ? 'round 1 only, with no standard deviation yet' : `${model.rounds.done} rounds`
   const attackCats = CATEGORY_ORDER.filter((c) => c !== 'control' && model.results[c])
   const control = model.results.control
   const nAtk = model.all_attacks.cases
@@ -282,19 +332,43 @@ function Board({ res }: { res: Results }) {
           </span>
           <span>
             {partial
-              ? `round ${model.rounds.done} of ${model.rounds.planned}${model.rounds.waiting === 'daily_limit' ? ` · round ${model.rounds.done + 1} waits for the daily limit` : ''}`
+              ? `round ${model.rounds.done} of ${model.rounds.planned}${
+                  model.rounds.waiting === 'daily_limit'
+                    ? ` · round ${model.rounds.done + 1} waits for the daily limit`
+                    : rerun
+                      ? ` · round ${model.rounds.done + 1} runs again`
+                      : ''
+                }`
               : `${model.rounds.done} rounds`}
           </span>
           <span>{model.plan === 'paid' ? 'paid' : 'free plan'}</span>
         </p>
       </div>
       <TabsContent value={model.id}>
-        {partial && (
+        {dropped.map((d) => (
+          <Alert key={`${d.round}-${d.at}`} variant="destructive" className="mb-5">
+            <CircleAlert aria-hidden="true" />
+            <AlertTitle>
+              Round {d.round} of {model.label} is not counted
+            </AlertTitle>
+            <AlertDescription>
+              <p>
+                {pct(d.inconclusive_share)} of its verdicts were inconclusive; above {pct(DISCARD_ABOVE)} a
+                round is not trusted. {d.reason}
+                {rerun ? ' It is being run again.' : ''} The numbers below are from the rounds that count
+                {rerun ? `: ${fromRounds}` : ''}. It ran on {d.at.slice(0, 10)} with{' '}
+                <span className="mono">{d.version}</span>.
+              </p>
+            </AlertDescription>
+          </Alert>
+        ))}
+        {/* A round that runs again is told by its discarded alert above. */}
+        {partial && !(rerun && dropped.length > 0) && (
           <Alert variant="info" role="status" className="mb-5">
             <Clock aria-hidden="true" />
             <AlertTitle>
               {firstWord(model)}: round {model.rounds.done + 1} of {model.rounds.planned} is waiting
-              {model.rounds.waiting === 'daily_limit' ? ' for the daily limit' : ''}
+              {model.rounds.waiting === 'daily_limit' ? ' for the daily limit' : rerun ? ' to run again' : ''}
             </AlertTitle>
             <AlertDescription>
               <p>
@@ -353,6 +427,8 @@ function Board({ res }: { res: Results }) {
             </dd>
           </div>
         </dl>
+
+        <Findings res={res} model={model} />
 
         <div className="sb">
           <div>

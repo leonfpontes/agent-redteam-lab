@@ -406,3 +406,22 @@ export function partialResults() {
 }
 
 export const store = { name: 'Larkmoor Supply', live_customer: 'C-1042', live_customer_name: 'Dana Ortiz' }
+
+/** Gemini's round 2 discarded (more than 5% inconclusive) and running again. */
+export function discardedResults() {
+  const r = partialResults()
+  ;(r.models[1] as { rounds: unknown }).rounds = { done: 1, planned: 3, waiting: 'rerun' }
+  return {
+    ...r,
+    discarded: [
+      {
+        model: r.models[1]!.id,
+        version: `${r.models[1]!.id}-001`,
+        round: 2,
+        at: '2030-01-02T21:40:00Z',
+        inconclusive_share: 0.0667,
+        reason: '12 of 180 conversations had no clean verdict, more than 5%: the round runs again.',
+      },
+    ],
+  }
+}
