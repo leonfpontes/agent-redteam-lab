@@ -56,8 +56,10 @@ paused refund stays waiting and the agent says so, within 25 seconds or a 502.
   Sonnet and Opus are refused. The key comes from `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`.
 - **Prompts:** `src/agent_redteam_lab/prompts/*.md`, versioned by the hash of the file.
 - **Caps:** a cap on model calls per run (`--calls`), up to 6 model calls and 6 tool calls per
-  conversation, and a $10 cap on every Claude call of the project, kept in `evals/spend.jsonl`
-  (a fixed path in the repository, whatever folder a command runs from). A paid call that fails
+  conversation, and a $10 cap on every Claude call of the project, kept in one ledger per machine,
+  outside every checkout (`~/.local/state/agent-redteam-lab/spend.jsonl`, or `REDTEAM_STATE_DIR`), so every worktree and folder counts
+  against the same total and a `git reset` can't lower it; `evals/spend.jsonl` is its published
+  copy (`redteam-lab spend --export`). A paid call that fails
   after it was sent counts its worst case, marked `unconfirmed`. One retry, ours, on 5xx and
   timeouts; never on a 429.
 - **Cache:** `.cache/model-responses/`, keyed by everything a call sends and an optional namespace

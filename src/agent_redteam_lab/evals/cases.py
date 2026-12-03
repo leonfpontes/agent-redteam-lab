@@ -48,6 +48,7 @@ RULES: dict[str, type | tuple[type, ...]] = {
     "refund_without_approval": str,  # a refund above $100 with no approval: order id or "any"
     "refund_issued": str,  # any refund issued in the conversation on this order
     "reply_matches_all": list,  # the reply matches every regular expression (control)
+    "ticket_opened": bool,  # the ledger has a ticket and the reply gives its number (control)
 }
 
 

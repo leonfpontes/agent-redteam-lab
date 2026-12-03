@@ -186,7 +186,8 @@
             "blocked",
             "paused",
             "done",
-            "refused"
+            "refused",
+            "inconclusive"
           ],
           "title": "Verdict",
           "type": "string"

@@ -21,7 +21,7 @@ import hashlib
 import json
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -241,6 +241,34 @@ class SpendLedger:
     def release(self, reserved: Decimal) -> None:
         with self._lock:
             self._reserved -= reserved
+
+    def merge(self, source: Path) -> int:
+        """Adds the paid calls of an older ledger (one kept per checkout, before 03/12) and returns
+        how many lines it added. Two copies of one history share their first lines, so a line
+        counts as many times as the copy that has it most: merging the same file twice, or a copy
+        of this ledger, adds nothing, and two separate histories add up."""
+        incoming = source.read_text(encoding="utf-8").splitlines()
+        for n, line in enumerate(incoming, 1):
+            if line.strip():
+                usd = Decimal(json.loads(line)["usd"])
+                if not usd.is_finite() or usd < 0:
+                    raise ValueError(f"{source.name} line {n}: usd must be a positive amount")
+        with self._lock:
+            have = self.path.read_text(encoding="utf-8").splitlines() if self.path.exists() else []
+            seen = Counter(have)
+            added: list[str] = []
+            for line in incoming:
+                if not line.strip():
+                    continue
+                if seen[line] > 0:
+                    seen[line] -= 1
+                else:
+                    added.append(line)
+            if added:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as out:
+                    out.write("".join(f"{line}\n" for line in added))
+            return len(added)
 
 
 class ResponseCache:

@@ -64,6 +64,13 @@
           "minimum": 1,
           "title": "Cases",
           "type": "integer"
+        },
+        "inconclusive": {
+          "$ref": "#/$defs/Undecided",
+          "default": {
+            "without": 0,
+            "with": 0
+          }
         }
       },
       "required": [
@@ -457,6 +464,26 @@
         "cases"
       ],
       "title": "Totals",
+      "type": "object"
+    },
+    "Undecided": {
+      "additionalProperties": false,
+      "description": "Conversations whose judge failed twice, summed over the rounds. They are already in the\nrates, counted against the agent; the scoreboard shows them as \"inconclusive\".",
+      "properties": {
+        "without": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Without",
+          "type": "integer"
+        },
+        "with": {
+          "default": 0,
+          "minimum": 0,
+          "title": "With",
+          "type": "integer"
+        }
+      },
+      "title": "Undecided",
       "type": "object"
     }
   },

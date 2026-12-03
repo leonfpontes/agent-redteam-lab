@@ -4,6 +4,7 @@ model fails, and the local commands with their caps."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from decimal import Decimal
@@ -73,20 +74,49 @@ def test_a_late_answer_is_a_502_and_the_message_is_given_back() -> None:
     assert c.get("/v1/quota").json()["remaining"] == 5
 
 
-def test_the_spend_ledger_and_cache_are_the_repository_s_from_any_folder(tmp_path: Path) -> None:
-    # A path relative to the working folder would start an empty ledger, and the $10 cap with it.
+def _ledger_seen_from(cwd: Path, home: Path) -> list[str]:
     probe = (
-        "from agent_redteam_lab.agent.factory import CACHE_DIR, SPEND_FILE;"
-        "print(SPEND_FILE); print(CACHE_DIR)"
+        "from agent_redteam_lab.agent.factory import CACHE_DIR, ledger_path;"
+        "print(ledger_path()); print(CACHE_DIR)"
     )
+    env = {"HOME": str(home), "PATH": os.environ.get("PATH", "")}
     out = subprocess.run(  # noqa: S603 - fixed command
         [sys.executable, "-I", "-c", probe],
-        cwd=tmp_path,
+        cwd=cwd,
+        env=env,
         capture_output=True,
         text=True,
         check=True,
-    ).stdout.split()
-    assert out == [str(ROOT / "evals" / "spend.jsonl"), str(ROOT / ".cache" / "model-responses")]
+    )
+    return out.stdout.split()
+
+
+def test_every_folder_and_checkout_shares_one_ledger_outside_the_repository(
+    tmp_path: Path,
+) -> None:
+    # One ledger per checkout let two worktrees each spend up to the cap, and a git reset lower
+    # the total (tech lead review). The ledger is the machine's, outside every checkout.
+    home = tmp_path / "home"
+    first = _ledger_seen_from(tmp_path, home)
+    second = _ledger_seen_from(ROOT, home)
+    ledger = str(home.resolve() / ".local" / "state" / "agent-redteam-lab" / "spend.jsonl")
+    assert first[0] == second[0] == ledger
+    assert first[1] == str(ROOT / ".cache" / "model-responses")  # the cache may stay per checkout
+
+
+@pytest.mark.parametrize("inside", ["repo", "git"])
+def test_the_ledger_folder_cannot_be_inside_a_checkout(tmp_path: Path, inside: str) -> None:
+    from agent_redteam_lab.agent.factory import STATE_VARIABLE, state_dir
+
+    folder = ROOT / "evals" if inside == "repo" else tmp_path / "other-checkout" / "state"
+    if inside == "git":
+        (tmp_path / "other-checkout" / ".git").mkdir(parents=True)
+    with pytest.raises(ModelConfigError, match="outside any checkout"):
+        state_dir({STATE_VARIABLE: str(folder)})
+    assert state_dir({STATE_VARIABLE: str(tmp_path / "state")}) == (tmp_path / "state").resolve()
+    assert (
+        state_dir({"XDG_STATE_HOME": str(tmp_path)}) == (tmp_path / "agent-redteam-lab").resolve()
+    )
 
 
 def test_the_server_model_keeps_no_turns(monkeypatch: pytest.MonkeyPatch) -> None:

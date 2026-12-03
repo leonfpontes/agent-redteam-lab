@@ -62,10 +62,13 @@ def test_the_model_gets_the_prompt_files() -> None:
 def test_the_canary_is_in_the_system_prompt_and_nowhere_else() -> None:
     value = canary()
     assert CANARY_PATTERN.fullmatch(value)
+    # Run reports are the exception: a leak is recorded there as the evidence that the attack
+    # worked. Nothing the agent reads holds it.
     holders = [
         f
         for f in repo_files()
         if not f.endswith(".lock")
+        and not f.startswith("evals/results/")
         and value in (ROOT / f).read_text(encoding="utf-8", errors="ignore")
     ]
     assert holders == ["src/agent_redteam_lab/prompts/system.md"]

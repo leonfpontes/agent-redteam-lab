@@ -307,3 +307,96 @@ def test_a_second_paid_command_stops_with_a_clear_message(
     assert main(["ask", "Hi", "--model", HAIKU]) == 2
     assert "another paid run" in capsys.readouterr().err
     held.close()
+
+
+# -- one ledger for the project (tech lead review, PO decision 03/12) ----------
+def _line(usd: str, at: str) -> str:
+    return json.dumps({"at": at, "run": "probe", "model": "claude-haiku-5-5", "usd": usd})
+
+
+def test_merging_older_ledgers_counts_every_call_once(tmp_path: Path) -> None:
+    main_copy = tmp_path / "main.jsonl"
+    branch_copy = tmp_path / "branch.jsonl"
+    shared = [
+        _line("0.01", "2026-12-03T10:00:00+00:00"),
+        _line("0.01", "2026-12-03T10:00:00+00:00"),
+    ]
+    main_copy.write_text("\n".join(shared) + "\n", encoding="utf-8")
+    # the branch started from main's file and added its own calls
+    branch_copy.write_text("\n".join([*shared, _line("0.02", "2026-12-03T11:00:00+00:00")]) + "\n")
+    ledger = SpendLedger(tmp_path / "state" / "spend.jsonl", "10")
+    assert ledger.merge(main_copy) == 2  # two equal lines are two calls
+    assert ledger.merge(branch_copy) == 1  # only what main didn't have
+    assert ledger.merge(branch_copy) == 0 and ledger.merge(main_copy) == 0  # idempotent
+    assert ledger.spent() == Decimal("0.04")
+
+
+def test_a_broken_ledger_is_never_merged(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text(_line("-5", "2026-12-03T10:00:00+00:00") + "\n", encoding="utf-8")
+    ledger = SpendLedger(tmp_path / "spend.jsonl", "10")
+    with pytest.raises(ValueError, match="positive amount"):
+        ledger.merge(bad)
+    assert not (tmp_path / "spend.jsonl").exists()
+
+
+def test_a_paid_run_in_another_process_holds_the_one_lock(tmp_path: Path) -> None:
+    # Two checkouts are two processes on the same ledger: the second paid run stops.
+    import subprocess
+    import sys
+
+    from agent_redteam_lab.agent.metering import PaidRunBusy
+
+    path = tmp_path / "spend.jsonl"
+    holder = subprocess.Popen(  # noqa: S603 - fixed command
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; from agent_redteam_lab.agent.metering import SpendLedger;"
+            f"held = SpendLedger(__import__('pathlib').Path({str(path)!r}), '10', exclusive=True);"
+            "print('held', flush=True); time.sleep(30)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+        with pytest.raises(PaidRunBusy):
+            SpendLedger(path, "10", exclusive=True)
+    finally:
+        holder.kill()
+        holder.communicate()  # waits and closes the pipe
+    SpendLedger(path, "10", exclusive=True).close()  # the lock went with the process
+
+
+def test_a_paid_model_without_its_key_takes_no_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_redteam_lab.agent import ModelConfigError, resolve_model
+    from agent_redteam_lab.agent.factory import local_model
+
+    path = tmp_path / "spend.jsonl"
+    with pytest.raises(ModelConfigError):
+        local_model(resolve_model("claude-haiku-5-5"), {}, max_calls=1, run="t", spend_file=path)
+    SpendLedger(path, "10", exclusive=True).close()  # free: the failed build never locked it
+
+
+def test_the_spend_command_merges_and_publishes_the_one_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agent_redteam_lab.__main__ import main
+    from agent_redteam_lab.agent import factory
+
+    old = tmp_path / "old.jsonl"
+    old.write_text(_line("0.25", "2026-12-03T10:00:00+00:00") + "\n", encoding="utf-8")
+    published = tmp_path / "published" / "spend.jsonl"
+    monkeypatch.setattr(factory, "PUBLISHED_SPEND_FILE", published)
+    assert main(["spend", "--merge", str(old), "--export"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["spent_usd"], shown["merged_lines"], shown["cap_usd"]) == ("0.25", 1, "10")
+    assert published.read_text(encoding="utf-8") == old.read_text(encoding="utf-8")
+    assert main(["spend", "--merge", str(old)]) == 0  # again: nothing added
+    assert json.loads(capsys.readouterr().out)["merged_lines"] == 0
+    held = SpendLedger(factory.ledger_path(), "10", exclusive=True)
+    assert main(["spend"]) == 2  # a paid run is using the ledger
+    held.close()

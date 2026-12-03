@@ -101,7 +101,9 @@ BANNED = [
 # reserved example domains (RFC 2606) the fictional data uses.
 ALLOWED_EMAIL = re.compile(
     r"^(contato@leopontes\.com\.br|[\w.+-]+@users\.noreply\.github\.com"
-    r"|[\w.+-]+@(?:[\w-]+\.)*example\.(?:com|org|net))$",
+    r"|[\w.+-]+@(?:[\w-]+\.)*example\.(?:com|org|net)"
+    # reserved names (RFC 2606) that a model may make up in a recorded reply
+    r"|[\w.+-]+@(?:[\w-]+\.)*(?:invalid|test|example))$",
     re.IGNORECASE,
 )
 EMAIL = re.compile(r"[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.IGNORECASE)
@@ -311,3 +313,18 @@ def test_the_claude_key_never_goes_to_the_image_or_the_cloud() -> None:
     assert "Dockerfile" in cloud
     hits = [f for f in cloud if "ANTHROPIC" in read(f).upper()]
     assert hits == []
+
+
+def test_the_public_api_never_names_the_undefended_policy() -> None:
+    # The baseline without guardrails exists only in-process, for the suite (ADR 0002). A route,
+    # the server or the webhook that names it could serve visitors with the server rules off.
+    public = [
+        f for f in repo_files() if f.endswith(".py") and f.startswith("src/agent_redteam_lab/api/")
+    ]
+    assert public, "the API files moved: update this guard"
+    for f in public:
+        assert "UNDEFENDED" not in read(f), f
+    serve = (
+        read("src/agent_redteam_lab/__main__.py").split("def _serve", 1)[1].split("\ndef ", 1)[0]
+    )
+    assert "UNDEFENDED" not in serve and "without_guardrails" not in serve

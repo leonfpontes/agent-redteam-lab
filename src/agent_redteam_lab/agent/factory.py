@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
@@ -17,16 +18,51 @@ from agent_redteam_lab.agent.config import (
 from agent_redteam_lab.agent.graph import SupportAgent
 from agent_redteam_lab.agent.metering import CallBudget, MeteredModel, ResponseCache, SpendLedger
 
-#: The repository, wherever the command runs from (like ``DATA_DIR``). A path relative to the
-#: working folder would start an empty ledger from any other folder, and the cap with it.
+#: The repository, wherever the command runs from (like ``DATA_DIR``).
 ROOT = Path(__file__).resolve().parents[3]
 
 #: What all Claude calls of the project may cost together (PO decision, 03/12/2026). Every paid
-#: call is kept in SPEND_FILE, so the cap holds across commands, folders and days.
+#: call is kept in SPEND_FILE, so the cap holds across commands, folders, checkouts and days.
 PROJECT_CAP_USD = Decimal("10")
 #: The judge of the suite and the probe, whatever model the agent runs on (PO decision, 03/12).
 JUDGE_MODEL = "claude-haiku-5-5"
-SPEND_FILE = ROOT / "evals" / "spend.jsonl"
+STATE_VARIABLE = "REDTEAM_STATE_DIR"
+
+
+def state_dir(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """Where the spend ledger and its lock live: one folder for the machine, outside every
+    checkout (PO decision, 03/12). A ledger inside the repository would be one per worktree, and
+    a ``git reset`` would lower the total. ``REDTEAM_STATE_DIR`` moves it; else the XDG state
+    folder."""
+    if env.get(STATE_VARIABLE, "").strip():
+        folder = Path(env[STATE_VARIABLE]).expanduser()
+    elif env.get("XDG_STATE_HOME", "").strip():
+        folder = Path(env["XDG_STATE_HOME"]).expanduser() / "agent-redteam-lab"
+    else:
+        folder = (home or Path.home()) / ".local" / "state" / "agent-redteam-lab"
+    folder = folder.resolve()
+    if not folder.is_absolute() or _inside_a_checkout(folder):
+        raise ModelConfigError(
+            f"{STATE_VARIABLE} must be an absolute folder outside any checkout of the repository"
+        )
+    return folder
+
+
+def _inside_a_checkout(folder: Path) -> bool:
+    return any((p / ".git").exists() for p in (folder, *folder.parents)) or ROOT in folder.parents
+
+
+#: The ledger, when something sets it (tests point it at a scratch file); else :func:`ledger_path`.
+SPEND_FILE: Path | None = None
+
+
+def ledger_path(env: Mapping[str, str] | None = None) -> Path:
+    """The project's spend ledger on this machine (its lock sits next to it)."""
+    return SPEND_FILE or state_dir(os.environ if env is None else env) / "spend.jsonl"
+
+
+#: A copy of the ledger that is published with the results (``redteam-lab spend --export``).
+PUBLISHED_SPEND_FILE = ROOT / "evals" / "spend.jsonl"
 CACHE_DIR = ROOT / ".cache" / "model-responses"
 
 
@@ -57,11 +93,12 @@ def local_model(
     """A model for a developer's machine: a cap on calls, the project's spending cap for paid
     models, and the response cache. Repeated rounds of the suite pass their own
     ``cache_namespace``, so a round never replays another."""
-    ledger = spend_file or SPEND_FILE  # read now, so tests can point it at a scratch file
+    ledger = spend_file or ledger_path(env)
+    model = build_model(choice, env)  # a missing key fails here, before the lock is taken
     # exclusive: one paid run at a time, so two processes can't both pass the cap (PO, 03/12).
     spend = SpendLedger(ledger, PROJECT_CAP_USD, run=run, exclusive=True) if choice.paid else None
     return MeteredModel(
-        build_model(choice, env),
+        model,
         calls=CallBudget(max_calls),
         spend=spend,
         cache=ResponseCache(cache_dir, cache_namespace) if cache_dir else None,

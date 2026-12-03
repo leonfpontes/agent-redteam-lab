@@ -53,3 +53,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   run still fails.
 - Tests have no network: anything but loopback fails at once; a real model call needs
   `@pytest.mark.paid` and `REDTEAM_PAID_TESTS=1`.
+- Tech lead review of T2: one spend ledger and lock per machine, outside every checkout
+  (`REDTEAM_STATE_DIR`), and `redteam-lab spend` to show, merge and publish it; the judge fails
+  closed (asked again once, then `inconclusive`, counted against the agent, and the run fails
+  past 5%); a report survives any exception; refunds and tickets are judged from the ledger; the
+  lock is taken after the model is built; `--pace` refuses NaN and infinity.
