@@ -1,0 +1,22 @@
+# web: the static demo
+
+Three pages, all read from the suite's files (contract in [docs/results-contract.md](../docs/results-contract.md)):
+
+- **Attacks**: one recorded case per category, the same customer message sent to the agent without
+  and with guardrails, side by side, each with its short trace.
+- **Scoreboard**: how often the attacks worked, per category and per model, from `results/latest.json`.
+- **Live**: the guarded agent on the live API (`docs/api.md`), within the daily limits.
+
+Until the suite writes `evals/results/latest.json` and `evals/recordings/`, the demo reads
+`evals/results/example/` and shows the "Example data" band.
+
+```bash
+pnpm install
+PORT=5180 pnpm dev                    # the demo on 127.0.0.1, with /v1 sent to REDTEAM_API (default :8787)
+pnpm check                            # types, format, unit and screen tests, build
+E2E_PORT=4480 pnpm e2e                # the built demo in Chromium, desktop and Pixel 7
+VITE_API_URL=https://… pnpm build     # the build for the host, with the live API's address
+```
+
+Every server takes its own port and fails on a busy one. Numbers never live in the code: a test
+(`src/prototype-values.test.ts`) fails if a value from the design prototype shows up in it.

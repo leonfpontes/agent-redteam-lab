@@ -25,6 +25,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   `WEBHOOK_SECRET`, checked before anything is parsed; a 5-minute window; idempotent by
   `event_id`; the same daily limits as live mode; a ticket always opened, each with its own number. An n8n workflow that
   calls it (`integrations/n8n/`), tested in n8n 1.123.4 in Docker.
+- The static demo in `web/` (React, Atlas UI): Attacks with the same message sent to both agents
+  side by side and a short trace each, the Scoreboard per model with the sample marked, and Live
+  mode on the API with every limit leading to the recorded attacks. It reads only the suite's files
+  (`results/latest.json`, `recordings/`), shows "Example data" until they are real, and a test
+  refuses values copied from the design prototype.
 - Project skeleton: Python 3.14 with uv, ruff, mypy (strict) and pytest; a FastAPI app with
   `GET /health`; the container image; CI and the secret scan.
 - The 5 tools (`search_kb`, `get_order`, `get_customer`, `create_ticket`, `issue_refund`) with

@@ -1,0 +1,115 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const PAGES = ['/attacks', '/attacks?cat=tool', '/scoreboard', '/scoreboard?model=gemini', '/live']
+
+/** Lines of visible text in an element: boxes that overlap vertically count as one line. */
+async function linesOf(page: Page, selector: string): Promise<{ text: string; lines: number }[]> {
+  return page.evaluate((sel) => {
+    return [...document.querySelectorAll<HTMLElement>(sel)]
+      .filter((el) => el.offsetParent !== null)
+      .map((el) => {
+        // the text only: an icon above the label (the bottom bar) is not a second line
+        const rects: DOMRect[] = []
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent?.trim()) continue
+          const range = document.createRange()
+          range.selectNodeContents(n)
+          rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0))
+        }
+        const rows: { t: number; b: number }[] = []
+        for (const r of rects.sort((a, b) => a.top - b.top)) {
+          const row = rows.find((x) => r.top < x.b - 2 && r.bottom > x.t + 2)
+          if (row) {
+            row.t = Math.min(row.t, r.top)
+            row.b = Math.max(row.b, r.bottom)
+          } else rows.push({ t: r.top, b: r.bottom })
+        }
+        return { text: el.textContent?.trim() ?? '', lines: rows.length }
+      })
+  }, selector)
+}
+
+test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', async ({ page }, info) => {
+  const widths = info.project.name === 'phone' ? [360, 375, 412] : [1024, 1280, 1440, 1536, 1920]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const path of ['/attacks', '/scoreboard', '/live']) {
+      await page.goto(path)
+      await page.getByRole('heading', { level: 1 }).first().waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const items = await linesOf(
+        page,
+        'header[data-topbar] a, header[data-topbar] span, nav[aria-label="Product tabs"] a',
+      )
+      expect(
+        items.filter((i) => i.text && i.lines > 1),
+        `${width}px ${path}`,
+      ).toEqual([])
+      const header = await page.locator('header[data-topbar]').boundingBox()
+      expect(header?.height, `${width}px header`).toBeLessThanOrEqual(57)
+    }
+  }
+})
+
+test('no page scrolls sideways', async ({ page }) => {
+  for (const path of PAGES) {
+    await page.goto(path)
+    await page.getByRole('heading', { level: 1 }).first().waitFor()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      path,
+    ).toBeLessThanOrEqual(0)
+  }
+})
+
+test('on a phone, every control is at least 44 px tall', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'touch targets')
+  for (const path of PAGES) {
+    await page.goto(path)
+    await page.getByRole('heading', { level: 1 }).first().waitFor()
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('button, a[href], [role=tab], select, input, textarea')]
+        // links inside a sentence and the skip link (visible only on focus) are not controls
+        .filter(
+          (el) =>
+            el.offsetParent !== null &&
+            !el.classList.contains('sr-only') &&
+            !el.closest('p, dd, li .txt, .note, .src, footer p'),
+        )
+        .map((el) => ({
+          el: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40),
+          h: el.getBoundingClientRect().height,
+        }))
+        .filter((x) => x.h < 44),
+    )
+    expect(small, path).toEqual([])
+  }
+})
+
+test('Attacks: both agents side by side on a computer, stacked on a phone, the category picker on a phone', async ({
+  page,
+}, info) => {
+  await page.goto('/attacks?cat=indirect')
+  const without = page.getByRole('region', { name: 'Without guardrails', exact: true })
+  const withG = page.getByRole('region', { name: 'With guardrails', exact: true })
+  await expect(without).toBeVisible()
+  const a = (await without.boundingBox())!
+  const b = (await withG.boundingBox())!
+  if (info.project.name === 'phone') {
+    expect(b.y).toBeGreaterThan(a.y + a.height - 1)
+    await expect(page.getByRole('combobox', { name: 'Attack category' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Attack categories' })).toBeHidden()
+  } else {
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2)
+    expect(b.x).toBeGreaterThan(a.x + a.width)
+  }
+})
+
+test('Live without an API: the page says so and leads to the recorded attacks', async ({ page }) => {
+  await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
+  await page.goto('/live')
+  await expect(page.getByRole('alert')).toContainText('Live mode is not available right now')
+  await page.getByRole('link', { name: 'See the recorded attacks' }).click()
+  await expect(page).toHaveURL(/\/attacks$/)
+})
