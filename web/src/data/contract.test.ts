@@ -70,6 +70,8 @@ describe('the contract', () => {
     expect(bad({ verdict: 'maybe' })).toThrow(/findings\[0\]\.verdict is not one of/)
     expect(bad({ variant: 'both' })).toThrow(/findings\[0\]\.variant is not one of/)
     expect(bad({ text: 'x'.repeat(281) })).toThrow(/findings\[0\]\.text is longer than 280 characters/)
+    // 280 characters with emoji are 280, not 560 UTF-16 units
+    expect(bad({ text: '🛡'.repeat(280) })).not.toThrow()
   })
 
   it('refuses an unknown verdict and a Langfuse link that is not https', () => {

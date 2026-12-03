@@ -372,7 +372,8 @@ export function parseResults(raw: unknown): Results {
 /** One plain sentence of the contract: a text of up to 280 characters. */
 function sentence(v: unknown, field: string): string {
   const text = str(v, field)
-  if (text.length > 280) throw new ContractError(field, 'is longer than 280 characters')
+  // characters, as the schema's maxLength counts them (an emoji is one, not two UTF-16 units)
+  if ([...text].length > 280) throw new ContractError(field, 'is longer than 280 characters')
   return text
 }
 
