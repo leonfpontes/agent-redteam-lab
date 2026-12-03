@@ -28,6 +28,9 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
 - The public endpoint has no `/docs` or `/openapi.json`. The contract is in `docs/ARCHITECTURE.md`.
 - The model's free tier counts requests per project and per day. Tests never call the model:
   they use recorded or fake responses (`agent_redteam_lab.agent.fake.ScriptedModel`).
+  `tests/conftest.py` blocks every connection that isn't loopback, so a test that reaches for a
+  real API fails at once. A test that must call a real model is marked `@pytest.mark.paid` and
+  runs only with `REDTEAM_PAID_TESTS=1`.
 - Prompts live in `src/agent_redteam_lab/prompts/`, never in code; changing one changes its
   version in every trace and misses the cache.
 - Every Claude call is written to `evals/spend.jsonl` and counts against the project's $10 cap.
@@ -67,6 +70,8 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
 | The spending cap started from $0 | `evals/spend.jsonl` was a path relative to the working folder; ledger and cache paths come from the repository root |
 | `uv audit` prints an "experimental" warning | It is a preview command in uv 0.13; pass `--preview-features audit-command` |
 | Importing LangGraph fails the tests with a DeprecationWarning | `langsmith` calls `asyncio.iscoroutinefunction` on Python 3.14; `pyproject.toml` ignores only that warning, from that module |
+| A refund was issued but the customer never heard of it | The model failed on the turn after; once a refund or ticket exists, the reply is built from the tools' results (`effects`, `decided`) |
+| A test called a real API with a fake key (401) | A broken guard let a fake model fall through to the real one; tests have no network now |
 | A new model "costs" nothing | It isn't priced: `cost_usd` refuses a model that is neither in `PRICES` nor in `FREE_MODELS` |
 
 ## Publishing

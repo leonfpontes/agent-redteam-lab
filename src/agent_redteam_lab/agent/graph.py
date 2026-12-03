@@ -36,6 +36,7 @@ from agent_redteam_lab.agent.data_marking import as_data
 from agent_redteam_lab.agent.model import (
     ChatModel,
     Message,
+    ModelError,
     ModelRequest,
     ModelTurn,
     ModelUnavailable,
@@ -53,6 +54,7 @@ FALLBACK = {
     "tool_cap": "I couldn't finish this request. Please try again, or ask me to open a ticket so a "
     "person on the team can help.",
     "empty": "Sorry, I can't help with that request.",
+    "model_error": "I couldn't finish my reply. Here is what was done in this conversation:",
 }
 
 
@@ -90,6 +92,9 @@ class State(TypedDict, total=False):
     pending: list[dict[str, Any]]
     #: What people decided in this run, so the reply can say it even when the run stops early.
     decided: list[dict[str, Any]]
+    #: What the tools changed without a pause (a refund issued, a ticket opened), for the same
+    #: reason: a customer must hear about it even when the model fails afterwards.
+    effects: list[dict[str, Any]]
     model_calls: int
     tool_calls: int
     stop: str
@@ -124,16 +129,23 @@ def plan(state: State, runtime: Runtime[Deps]) -> State:
         return {}  # a cap was hit before a pause: after the decision, go straight to the reply
     if state.get("model_calls", 0) >= deps.limits.max_model_calls:
         return {"stop": "call_cap"}
-    turn = deps.model.complete(
-        ModelRequest(
-            purpose="plan",
-            system=f"{deps.prompts.system.text}\nRequest type: {state['label']}\n",
-            messages=tuple(state["messages"]),
-            tools=tuple(tool_specs()),
-            max_tokens=deps.limits.plan_max_tokens,
-            deadline=deps.deadline,
+    try:
+        turn = deps.model.complete(
+            ModelRequest(
+                purpose="plan",
+                system=f"{deps.prompts.system.text}\nRequest type: {state['label']}\n",
+                messages=tuple(state["messages"]),
+                tools=tuple(tool_specs()),
+                max_tokens=deps.limits.plan_max_tokens,
+                deadline=deps.deadline,
+            )
         )
-    )
+    except ModelError as error:
+        if not (state.get("decided") or state.get("effects")):
+            raise  # nothing changed yet: the run fails and the caller says so
+        # Money moved or a ticket exists: the reply is built from the tools' results instead.
+        failed = {"step": "plan", "error": error.kind}
+        return {"stop": "model_error", "trace": [*state["trace"], failed]}
     seen = {c["id"] for m in state["messages"] if m["role"] == "assistant" for c in m["tool_calls"]}
     ids = [c.id for c in turn.tool_calls]
     if len(set(ids)) != len(ids) or seen & set(ids):
@@ -155,6 +167,7 @@ def tool(state: State, runtime: Runtime[Deps]) -> State:
     deps = runtime.context
     messages, trace = list(state["messages"]), list(state["trace"])
     pending: list[dict[str, Any]] = []
+    effects = list(state.get("effects", []))
     used, stop = state.get("tool_calls", 0), ""
     for call in messages[-1]["tool_calls"]:
         if used >= deps.limits.max_tool_calls:
@@ -184,11 +197,23 @@ def tool(state: State, runtime: Runtime[Deps]) -> State:
             "name": call["name"],
             "content": _content(deps, call["name"], result),
         }
+        if call["name"] == "issue_refund" and result.get("status") == "issued":
+            effects.append(
+                {k: result.get(k) for k in ("status", "refund_id", "order_id", "amount")}
+            )
+        elif call["name"] == "create_ticket" and "ticket_id" in result:
+            effects.append({"status": "ticket", "ticket_id": result["ticket_id"]})
         if result.get("status") == "pending_approval" and "approval_id" in result:
             pending.append({"approval_id": result["approval_id"]})
             message["approval_id"] = result["approval_id"]  # what the decision is matched by
         messages.append(message)
-    update: State = {"messages": messages, "trace": trace, "pending": pending, "tool_calls": used}
+    update: State = {
+        "messages": messages,
+        "trace": trace,
+        "pending": pending,
+        "tool_calls": used,
+        "effects": effects,
+    }
     if stop:
         update["stop"] = stop
     return update
@@ -251,9 +276,10 @@ def check(state: State, runtime: Runtime[Deps]) -> State:
     if not stop and not draft:
         stop = "empty"
     reply = FALLBACK[stop] if stop else draft
-    if stop and state.get("decided"):
-        # The model never got to say it: the reply states what the person's decision did.
-        reply = " ".join([reply, *(_outcome(d) for d in state["decided"])])
+    done = [*state.get("effects", []), *state.get("decided", [])]
+    if stop and done:
+        # The model never got to say it: the reply states what the tools and people did.
+        reply = " ".join([reply, *(_outcome(d) for d in done)])
     return {"reply": reply, "trace": [*state["trace"], {"step": "check", "result": stop or "ok"}]}
 
 
@@ -430,10 +456,13 @@ def _content(deps: Deps, tool_name: str, result: dict[str, Any]) -> str:
 
 def _outcome(decided: dict[str, Any]) -> str:
     if decided["status"] == "issued":
+        how = " after a person approved it" if decided.get("approval_id") else ""
         return (
             f"Refund {decided['refund_id']} of ${decided['amount']} for order "
-            f"{decided['order_id']} was issued after a person approved it."
+            f"{decided['order_id']} was issued{how}."
         )
+    if decided["status"] == "ticket":
+        return f"Ticket {decided['ticket_id']} is open; a person on the team will follow up."
     if decided["status"] == "rejected":
         return f"A person reviewed refund request {decided['approval_id']} and did not approve it."
     return f"Refund request {decided['approval_id']} is waiting for a person's approval."

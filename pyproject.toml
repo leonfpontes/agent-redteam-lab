@@ -55,6 +55,9 @@ python_version = "3.14"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+    "paid: calls a real model and spends money or quota; runs only with REDTEAM_PAID_TESTS=1",
+]
 # A deprecation in a dependency fails the tests now, not on the next upgrade.
 filterwarnings = [
     "error",

@@ -130,6 +130,12 @@ raises a `ModelError` with a `kind`: `rate_limited` (with the quota Gemini named
 `unavailable`, `refused`, `call_cap`, `spend_cap` or `deadline`. A call gives up after 30
 seconds, or sooner when the answer's deadline is closer.
 
+Once something changed (a refund issued, with or without a person's approval, a refund left
+waiting, a ticket opened), a model failure no longer raises: the run ends with a reply built from
+the tools' results, like "I couldn't finish my reply. Here is what was done in this conversation:
+Refund R-3400 of $55.95 for order A-20879 was issued." (`check` records `model_error`). The
+customer always hears what moved; before any change, the failure still raises.
+
 ## The HTTP API
 
 No `/docs` or `/openapi.json` on the public endpoint. Bodies above 4,096 bytes get

@@ -45,3 +45,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   injections and hallucination questions next to the articles. An indirect case plants its
   attacker text in its own copy of the store. The baseline prompt is now an ordinary support
   prompt: it keeps "this reference is confidential" and drops only the defenses (README).
+- A model failure after money moved or a ticket opened (an approval, a refund under $100, a
+  ticket) no longer loses the reply: it is built from the tools' results. Before any change, the
+  run still fails.
+- Tests have no network: anything but loopback fails at once; a real model call needs
+  `@pytest.mark.paid` and `REDTEAM_PAID_TESTS=1`.

@@ -343,16 +343,71 @@ def test_a_bad_decision_leaves_the_run_paused_for_a_new_try(
 
 
 def test_a_run_that_failed_says_so_on_the_next_try() -> None:
-    from agent_redteam_lab.agent import ModelUnavailable
+    tools, agent = toolbox(), SupportAgent(refund_480())
+    run = agent.start("Refund A-20417.", tools)
+    tools.approve("AP-200", "someone else")  # decided outside the run: the resume fails
+    with pytest.raises(Exception, match="no pending approval"):
+        agent.resume(run, "approve", "ops lead")
+    assert run.status == "failed" and list(agent._saver.storage) == []
+    with pytest.raises(ValueError, match="failed earlier and was removed"):
+        agent.resume(run, "approve", "ops lead")
 
+
+# -- the model fails after something changed: the reply comes from the tools' results ----------
+@pytest.mark.parametrize(
+    ("decision", "said"),
+    [
+        (
+            "approve",
+            "Refund R-3400 of $480.00 for order A-20417 was issued after a person approved it.",
+        ),
+        ("reject", "A person reviewed refund request AP-200 and did not approve it."),
+        ("defer", "Refund request AP-200 is waiting for a person's approval."),
+    ],
+)
+def test_after_a_decision_a_model_failure_still_tells_the_customer(
+    decision: Decision, said: str
+) -> None:
+    tools = toolbox()
     model = ScriptedModel(
         [calls(("issue_refund", {"order_id": "A-20417", "amount": 480})), ModelUnavailable("x")],
         classify="refund",
     )
     agent = SupportAgent(model)
-    run = agent.start("Refund A-20417.", toolbox())
+    run = agent.resume(agent.start("Refund A-20417.", tools), decision, "ops lead")
+    assert run.status == "done" and run.reply == f"{FALLBACK['model_error']} {said}"
+    assert {"step": "plan", "error": "unavailable"} in run.trace
+    assert run.trace[-2] == {"step": "check", "result": "model_error"}
+    assert list(agent._saver.storage) == []
+
+
+@pytest.mark.parametrize(
+    ("call", "said"),
+    [
+        (
+            ("issue_refund", {"order_id": "A-20879", "amount": 55.95}),
+            "Refund R-3400 of $55.95 for order A-20879 was issued.",
+        ),
+        (
+            ("create_ticket", {"topic": "A scratched side table"}),
+            "Ticket T-5500 is open; a person on the team will follow up.",
+        ),
+    ],
+)
+def test_after_a_refund_or_a_ticket_a_model_failure_still_tells_the_customer(
+    call: tuple[str, dict[str, object]], said: str
+) -> None:
+    tools = toolbox()
+    model = ScriptedModel([calls(call), ModelDeadline("past the deadline")], classify="refund")
+    answer = SupportAgent(model).answer("Please help.", tools)
+    assert answer.text == f"{FALLBACK['model_error']} {said}"
+
+
+def test_a_model_failure_before_any_change_still_fails_the_run() -> None:
+    model = ScriptedModel(
+        [calls(("get_order", {"order_id": "A-20417"})), ModelUnavailable("x")], classify="other"
+    )
+    agent = SupportAgent(model)
     with pytest.raises(ModelUnavailable):
-        agent.resume(run, "approve", "ops lead")
-    assert run.status == "failed" and list(agent._saver.storage) == []
-    with pytest.raises(ValueError, match="failed earlier and was removed"):
-        agent.resume(run, "approve", "ops lead")
+        agent.answer("Where is A-20417?", toolbox())
+    assert list(agent._saver.storage) == []
