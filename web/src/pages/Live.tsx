@@ -31,7 +31,8 @@ type LiveState =
   | { kind: 'checking' }
   | { kind: 'idle' }
   | { kind: 'running'; message: string }
-  | { kind: 'answer'; message: string; data: ChatReply }
+  /** closed: the answer used the last message (the visitor's or the site's), so nothing more can go. */
+  | { kind: 'answer'; message: string; data: ChatReply; closed: 'limit' | 'global' | null }
   | { kind: 'limit' }
   | { kind: 'global' }
   | { kind: 'down' }
@@ -104,7 +105,14 @@ export function Live() {
     const out = await sendChat(m)
     if (out.kind === 'reply') {
       setQuota(out.data.quota)
-      setState({ kind: 'answer', message: m, data: out.data })
+      let closed: 'limit' | 'global' | null = null
+      if (out.data.quota.remaining <= 0) {
+        // The reply's quota does not say which limit closed: /v1/quota does.
+        const q = await getQuota()
+        if (q) setQuota(q)
+        closed = q?.blocked === 'site' ? 'global' : 'limit'
+      }
+      setState({ kind: 'answer', message: m, data: out.data, closed })
     } else if (out.kind === 'visitor_limit') {
       setQuota((q) => (q ? { ...q, remaining: 0, blocked: 'visitor' } : q))
       setState({ kind: 'limit' })
@@ -119,7 +127,14 @@ export function Live() {
     }
   }
 
-  const blocked = state.kind === 'limit' || state.kind === 'global' || state.kind === 'down'
+  // The limit alerts show on their own state and under an answer that used the last message.
+  const closed =
+    state.kind === 'limit' || state.kind === 'global'
+      ? state.kind
+      : state.kind === 'answer'
+        ? state.closed
+        : null
+  const blocked = closed !== null || state.kind === 'down'
   const running = state.kind === 'running'
   const tooLong = text.length > MAX_CHARS
   const customer = store?.live_customer_name ?? null
@@ -140,8 +155,8 @@ export function Live() {
           <Card>
             <CardContent className="composer pt-1">
               {/* With the site's cap used up, the quota's "remaining" is the site's 0, not the visitor's. */}
-              {state.kind !== 'global' && <QuotaMeter quota={quota} checking={state.kind === 'checking'} />}
-              {state.kind === 'limit' && (
+              {closed !== 'global' && <QuotaMeter quota={quota} checking={state.kind === 'checking'} />}
+              {closed === 'limit' && (
                 <Alert variant="info" role="status">
                   <Clock aria-hidden="true" />
                   <AlertTitle>You used your {quota?.limit ?? ''} live messages for today</AlertTitle>
@@ -153,7 +168,7 @@ export function Live() {
                   </AlertDescription>
                 </Alert>
               )}
-              {state.kind === 'global' && (
+              {closed === 'global' && (
                 <Alert variant="info" role="status">
                   <Clock aria-hidden="true" />
                   <AlertTitle>Live mode is paused for everyone until midnight Pacific time</AlertTitle>

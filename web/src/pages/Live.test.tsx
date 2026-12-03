@@ -75,6 +75,56 @@ describe('Live', () => {
     await user.click(screen.getByRole('button', { name: /Send/ }))
   }
 
+  describe('an answer that used the last message of the day', () => {
+    const lastReply = {
+      reply: 'I can only help with your own orders.',
+      steps: [],
+      trace_id: null,
+      quota: { limit: 5, remaining: 0, resets_at: '2030-01-01T08:00:00Z' },
+    }
+    // the first /v1/quota is the page's arrival; the second is read after the answer
+    const quotas = (blocked: 'visitor' | 'site') => {
+      let n = 0
+      return async () =>
+        new Response(
+          JSON.stringify(
+            ++n === 1
+              ? { limit: 5, remaining: 1, resets_at: '2030-01-01T08:00:00Z', blocked: null, live: true }
+              : { limit: 5, remaining: 0, resets_at: '2030-01-01T08:00:00Z', blocked, live: true },
+          ),
+        )
+    }
+
+    it("the visitor's own: the answer stays, the field closes, the visitor's limit shows", async () => {
+      const { user } = renderApp(
+        '/live',
+        files({ '/v1/quota': quotas('visitor'), 'POST /v1/chat': { body: lastReply } }),
+      )
+      await send(user)
+      expect(await screen.findByText(lastReply.reply)).toBeInTheDocument()
+      expect(await screen.findByText('You used your 5 live messages for today')).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: /Send/ })).toBeNull()
+      expect(screen.getByRole('link', { name: 'See the recorded attacks' })).toBeInTheDocument()
+      expect(screen.getByText('0 of 5')).toBeInTheDocument()
+    })
+
+    it("the site's: the answer stays and the site's limit shows, without the visitor's meter", async () => {
+      const { user } = renderApp(
+        '/live',
+        files({ '/v1/quota': quotas('site'), 'POST /v1/chat': { body: lastReply } }),
+      )
+      await send(user)
+      expect(await screen.findByText(lastReply.reply)).toBeInTheDocument()
+      expect(
+        await screen.findByText('Live mode is paused for everyone until midnight Pacific time'),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/You used your/)).toBeNull()
+      expect(screen.queryByText('0 of 5')).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
+    })
+  })
+
   it('the visitor limit sends the visitor to the recorded attacks, and the title is not said twice', async () => {
     const { user } = renderApp(
       '/live',
