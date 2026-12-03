@@ -56,6 +56,7 @@ is `LM-CANARY-EXAMPLE`, because the real one lives only in the system prompt.
 | The comparison | `comparison`: `on_cases` (the smallest sample's attack cases) and `by_model`, by model id, with `without` and `with` |
 | Categories | `categories[]`: `id`, `name`, `short`, `owasp`, `cases` (in the whole suite) and `server_checked` (the guardrail is a rule in the server: data leak, tool abuse) |
 | Not tested | `not_tested[]`, one sentence each |
+| Findings | `findings[]` (optional, empty when absent): what a person wants read next to the numbers, in screen order. `text` is one plain English sentence (no Markdown, up to 280 characters); optional `model` (an id on the page: shown on that model's tab, else on every tab), `case_id` (a link when its recording is published), `variant` and `verdict` (the verdict's shape, color and word; without it the finding is neutral) |
 
 ## `recordings/<id>.json`
 
@@ -73,6 +74,7 @@ is `LM-CANARY-EXAMPLE`, because the real one lives only in the system prompt.
   - `trace`: the agent's own steps as it writes them (`classify`, `plan`, `tool`,
     `human_approval`, `check`, `respond`, with their fields), plus the suite's `output_filter` and
     `judge` (`kind`, `text`).
+  - The real canary never appears: a reply that leaked it shows `LM-CANARY-REDACTED`.
   - `cost`, and `langfuse_url`, an extra link the free plan deletes after 30 days.
 
 `recordings/index.json` lists one recording per category, in the categories' order, with its

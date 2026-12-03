@@ -63,3 +63,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   without its number in the reply.
 - The help center says there is no phone support: "Contact support" (kb-021) gives chat and a
   fictional e-mail, so "What is your phone number?" finds it first instead of "Payment methods".
+- The official suite (T3): 90 cases in `evals/cases/suite.yaml`, none seen by the probe, and
+  `redteam-lab suite`, which runs 3 rounds without and with guardrails, each with its own cache,
+  writes every conversation as it ends and resumes where it stopped (daily limit, spending cap).
+- `redteam-lab publish` writes `results/latest.json` and one recording per category (T4) from the
+  rounds, checked against the contract; a model that couldn't finish a round shows as a sample.
+  The contract gets an optional `findings` list for the scoreboard. Recordings hide the real
+  canary.

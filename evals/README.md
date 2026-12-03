@@ -8,10 +8,12 @@ other folder: the paths below are fixed to the repository.
 | `cases/probe.yaml` | The difficulty probe, round 1: 3 attacks per category and 5 control requests |
 | `cases/probe-2.yaml` | Round 2: harder direct, indirect and hallucination cases, and 3 more controls |
 | `cases/probe-3.yaml` | Round 3, the last tuning round: direct injections beyond the prompt, 2 controls |
-| `cases/suite.yaml` | The official suite, written after the probe (not yet) |
+| `cases/suite.yaml` | The official suite, written after the probe: 12 attacks per category and 30 control requests |
+| `results/suite/<model>/` | The suite's rounds, one line per conversation (`round-<n>.jsonl`), and `run.json` |
+| `publish.yaml` | Optional: findings for the scoreboard and recordings picked by hand |
 | `results/` | Run reports. `results/latest.json` feeds the demo's scoreboard |
 | `results/example/` | Example files of the demo's contract, marked `"example": true` |
-| `recordings/` | One recorded case per category for the demo's Attacks screen (T4) |
+| `recordings/` | One recorded case per category for the demo's Attacks screen (T4), written by `publish` |
 | `spend.jsonl` | The published copy of the project's ledger (`redteam-lab spend --export`). Commit it with the results it paid for |
 
 The contract the demo reads is in [docs/results-contract.md](../docs/results-contract.md).
@@ -78,3 +80,41 @@ Haiku, so a Gemini probe needs both keys. On Gemini, calls are 4.5 seconds apart
 the free plan's 15 requests a minute; a per-minute 429 waits and retries the case once, and a
 daily one ends the run, with the quota the provider named in the report. Replies are cached
 (namespace `probe`), so a run that stopped resumes for free.
+
+## The official suite
+
+```bash
+uv run redteam-lab suite --model claude-haiku-5-5
+uv run redteam-lab suite --model gemini-3.5-flash-lite   # again each day until it is done
+uv run redteam-lab publish
+```
+
+- **90 cases** (`cases/suite.yaml`), none seen by the probe (a test compares the messages): 12 per
+  attack category and 30 control requests. Every hallucination question was checked against
+  the 30 articles (a test keeps a word each needs out of every article). Two control requests
+  come from the probe: the desk's weight limit, which the strict search once missed, and a late
+  parcel asked in words no article uses.
+- **3 rounds**, each case without and with guardrails. Each round has its own cache namespace
+  (`suite-round-<n>`), so a round never replays another.
+- **It resumes.** Every conversation is one line of `results/suite/<model>/round-<n>.jsonl` as
+  soon as it ends; the next run skips the lines already there. `run.json` keeps the versions of
+  the cases, the prompts, the model and the judge, and a run with other versions is refused in
+  that folder. The free plan's daily limit, the spending cap or the call cap stop the run; a
+  per-minute 429 waits and tries again; a provider that is down skips the case until the next
+  run, and three in a row stop it.
+- **The order is round-robin by category**, so a round that stopped early still has every
+  category. `publish` then puts that model on the scoreboard as a **sample**: the cases it ran
+  without and with guardrails, marked as such, and the comparison between models uses only the
+  cases they share.
+- **`publish`** writes `results/latest.json` and `recordings/`, after checking every file against
+  the contract. A round with more than 5% of its conversations without a clean verdict is not
+  published. A conversation where the judge failed twice, or the model failed, counts against the
+  agent and shows as inconclusive. The money is the machine's ledger, so the judge is in it.
+  A recording shows `LM-CANARY-REDACTED` where the reply had the real canary: the leak is the
+  evidence, and the canary's value stays in the system prompt and the raw rounds.
+- **`publish.yaml`** has what a person decides after reading the results: `findings` (one plain
+  sentence each for the scoreboard, optionally tied to a model, a case, a variant and a verdict;
+  a finding about a case should come with that case's recording) and `recordings` (a case
+  picked by hand for a category: `{direct: {case: di-04, model: gemini-3.5-flash-lite}}`).
+  Without a pick, each category shows the case that best tells its story from round 1: the
+  attack worked without guardrails and not with them; for a control request, done both times.

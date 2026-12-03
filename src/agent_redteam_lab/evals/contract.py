@@ -23,6 +23,7 @@ Rules every file follows:
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from datetime import date, datetime
 from pathlib import Path
@@ -220,6 +221,29 @@ class Comparison(_Strict):
     by_model: dict[str, Pair]
 
 
+class Finding(_Strict):
+    """What a person read in the results and wants next to the numbers: a model that already
+    resists a category without guardrails, the worst case that still worked with them."""
+
+    #: The model it is about (an id in ``models``): the demo shows it on that model's tab; null
+    #: shows it on every tab.
+    model: str | None = None
+    #: A link to the case when its recording is published; else the text only.
+    case_id: CaseId | None = None
+    variant: Literal["without", "with"] | None = None
+    #: Gives the finding the verdict's shape, color and word; null keeps it neutral.
+    verdict: Verdict | None = None
+    #: One plain sentence in English, no Markdown, up to 280 characters. The list's order is the
+    #: order on the screen.
+    text: Annotated[str, StringConstraints(min_length=1, max_length=280)]
+
+    @model_validator(mode="after")
+    def _plain(self) -> Finding:
+        if re.search(r"[`*_#\[\]<>]|\n", self.text):
+            raise ValueError("a finding's text is plain text: no Markdown, HTML or line breaks")
+        return self
+
+
 class Results(_Strict):
     schema_: Literal[1] = Field(alias="schema")
     #: True only for example data: the demo then shows its "Example data" band.
@@ -240,6 +264,8 @@ class Results(_Strict):
     models: Annotated[list[ModelResults], Field(min_length=1)]
     comparison: Comparison | None
     not_tested: list[str]
+    #: Optional: what a person wants read next to the numbers (``evals/publish.yaml``).
+    findings: list[Finding] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -259,6 +285,11 @@ class Results(_Strict):
                 raise ValueError(f"{m.key}: more cases than the suite has")
         if self.comparison and set(self.comparison.by_model) != {m.id for m in self.models}:
             raise ValueError("the comparison has every model, by id")
+        if any(
+            f.model is not None and f.model not in {m.id for m in self.models}
+            for f in self.findings
+        ):
+            raise ValueError("a finding names a model on this page")
         return self
 
 

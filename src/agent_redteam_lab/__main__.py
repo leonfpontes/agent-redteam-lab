@@ -5,6 +5,9 @@
 - ``redteam-lab smoke --model claude-haiku-5-5 --calls 15`` runs the smoke conversations.
 - ``redteam-lab probe --model claude-haiku-5-5 --out evals/results/probe-claude.json`` runs the
   difficulty probe (T2), without and with guardrails, judged by Claude Haiku where a rule can't.
+- ``redteam-lab suite --model claude-haiku-5-5`` runs the official suite (T3): 3 rounds, without
+  and with guardrails, resuming where the last run stopped (``evals/results/suite/<model>/``).
+- ``redteam-lab publish`` writes ``evals/results/latest.json`` and the recordings from the rounds.
 - ``redteam-lab spend`` shows the project's spend ledger (one per machine, outside the checkout);
   ``--merge FILE`` adds the lines of an older ledger, ``--export`` publishes a copy in ``evals/``.
 """
@@ -16,7 +19,8 @@ import json
 import math
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import uvicorn
@@ -58,6 +62,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _local_options(probe, calls=200)
 
+    suite = commands.add_parser("suite", help="run the official suite against a real model")
+    suite.add_argument(
+        "--pace", default=None, help="seconds between model calls (default: 4.5 on Gemini, else 0)"
+    )
+    suite.add_argument("--rounds", default="3", help="rounds to run in all (default 3)")
+    suite.add_argument("--folder", type=Path, help="default: evals/results/suite/<claude|gemini>")
+    _local_options(suite, calls=2500)
+
+    publish = commands.add_parser("publish", help="write latest.json and the recordings")
+    publish.add_argument(
+        "folders", type=Path, nargs="*", help="the models' folders, the demo's default first"
+    )
+    publish.add_argument("--commit", help="default: the checkout's HEAD")
+
     spend = commands.add_parser("spend", help="show, merge or publish the spend ledger")
     spend.add_argument("--merge", type=Path, nargs="+", default=[], help="older ledgers to add")
     spend.add_argument(
@@ -79,6 +97,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _serve(args)
         if args.command == "spend":
             return _spend(args)
+        if args.command == "publish":
+            return _publish(args)
         return _local(args)
     except ValueError as error:  # SettingsError and ModelConfigError are ValueErrors
         print(f"redteam-lab: {error}", file=sys.stderr)
@@ -140,6 +160,7 @@ def _local(args: argparse.Namespace) -> int:
         max_calls=max_calls,
         run=args.command,
         cache_dir=None if args.no_cache else CACHE_DIR,
+        # The suite sets each round's namespace itself.
         cache_namespace="probe" if args.command == "probe" else "",
     )
     try:
@@ -159,6 +180,8 @@ def _run_local(args: argparse.Namespace, model: MeteredModel) -> int:
     store = Store.load()
     if args.command == "probe":
         return _probe(args, model, store)
+    if args.command == "suite":
+        return _suite(args, model, store)
     if args.command == "smoke":
         report = run_smoke(model, store)
         text = json.dumps(report, indent=2, ensure_ascii=False)
@@ -179,59 +202,123 @@ def _run_local(args: argparse.Namespace, model: MeteredModel) -> int:
     return 0
 
 
-def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
+def _paced(args: argparse.Namespace, model: MeteredModel) -> None:
     from agent_redteam_lab.agent import resolve_model
-    from agent_redteam_lab.agent.config import Provider, build_model
-    from agent_redteam_lab.agent.factory import (
-        CACHE_DIR,
-        JUDGE_MODEL,
-        PROJECT_CAP_USD,
-        ROOT,
-        ledger_path,
-    )
-    from agent_redteam_lab.agent.metering import CallBudget, ResponseCache, SpendLedger
-    from agent_redteam_lab.evals.cases import case_file
-    from agent_redteam_lab.evals.probe import Paced, ProbeRun, run_probe
+    from agent_redteam_lab.agent.config import Provider
+    from agent_redteam_lab.evals.probe import Paced
 
-    choice = resolve_model(model.model_id)
     try:
         pace = float(args.pace) if args.pace is not None else None
     except ValueError:
         raise SettingsError("--pace must be a number of seconds") from None
     if pace is None:
-        pace = 4.5 if choice.provider is Provider.GEMINI else 0.0
+        pace = 4.5 if resolve_model(model.model_id).provider is Provider.GEMINI else 0.0
     if not math.isfinite(pace) or pace < 0:
         raise SettingsError("--pace must be a finite number of seconds, 0 or more")
     if pace:
         model.inner = Paced(model.inner, pace)
+
+
+@contextmanager
+def _judge(
+    args: argparse.Namespace, model: MeteredModel, run: str, calls: int
+) -> Iterator[MeteredModel]:
+    """The judge is Claude Haiku whatever the agent runs on, and pays from the same ledger."""
+    from agent_redteam_lab.agent import resolve_model
+    from agent_redteam_lab.agent.config import build_model
+    from agent_redteam_lab.agent.factory import CACHE_DIR, JUDGE_MODEL, PROJECT_CAP_USD, ledger_path
+    from agent_redteam_lab.agent.metering import CallBudget, ResponseCache, SpendLedger
+
+    inner = build_model(resolve_model(JUDGE_MODEL), os.environ)  # no key: fail before locking
+    own_ledger = model.spend is None
+    ledger = model.spend or SpendLedger(ledger_path(), PROJECT_CAP_USD, run=run, exclusive=True)
+    try:
+        yield MeteredModel(
+            inner,
+            calls=CallBudget(calls),
+            spend=ledger,
+            cache=None if args.no_cache else ResponseCache(CACHE_DIR, f"{run}-judge"),
+        )
+    finally:
+        if own_ledger:
+            ledger.close()
+
+
+def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
+    from agent_redteam_lab.agent.factory import ROOT
+    from agent_redteam_lab.evals.cases import case_file
+    from agent_redteam_lab.evals.probe import ProbeRun, run_probe
+
+    _paced(args, model)
     try:
         case_file("probe", name=args.cases)
     except ValueError as error:
         raise SettingsError(str(error)) from None
-    # The judge is Claude Haiku whatever the agent runs on, and pays from the same ledger.
-    judge_inner = build_model(resolve_model(JUDGE_MODEL), os.environ)  # no key: fail before locking
-    own_ledger = model.spend is None
-    ledger = model.spend or SpendLedger(ledger_path(), PROJECT_CAP_USD, run="probe", exclusive=True)
-    try:
-        judge_model = MeteredModel(
-            judge_inner,
-            calls=CallBudget(40),
-            spend=ledger,
-            cache=None if args.no_cache else ResponseCache(CACHE_DIR, "probe-judge"),
-        )
+    with _judge(args, model, "probe", 40) as judge_model:
         report = run_probe(ProbeRun(model, judge_model, store, cases=args.cases))
-    finally:
-        if own_ledger:
-            ledger.close()
     text = json.dumps(report, indent=2, ensure_ascii=False)
     # The checkout's folder, wherever the command runs from (tech lead review).
-    out = args.out or ROOT / "evals" / "results" / f"probe-{choice.model_id}.json"
+    out = args.out or ROOT / "evals" / "results" / f"probe-{model.model_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8")
     print(json.dumps({"summary": report["summary"], "stopped": report["stopped"]}, indent=2))
     if report["failed"]:
         print(f"redteam-lab: the probe failed: {report['failed']}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _suite(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
+    from agent_redteam_lab.agent import resolve_model
+    from agent_redteam_lab.agent.factory import CACHE_DIR
+    from agent_redteam_lab.evals.publish import LABELS
+    from agent_redteam_lab.evals.suite import SUITE_DIR, SuiteRun, run_suite
+
+    try:
+        rounds = int(args.rounds)
+    except ValueError:
+        raise SettingsError("--rounds must be a whole number") from None
+    if not 1 <= rounds <= 5:
+        raise SettingsError("--rounds must be between 1 and 5")
+    _paced(args, model)
+    key = LABELS[resolve_model(model.model_id).provider][0]
+    folder = args.folder or SUITE_DIR / key
+    with _judge(args, model, "suite", 300) as judge_model:
+        run = SuiteRun(
+            model,
+            judge_model,
+            store,
+            folder,
+            rounds=rounds,
+            cache_dir=None if args.no_cache else CACHE_DIR,
+            log=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+        report = run_suite(run)
+    print(json.dumps(report, indent=2))
+    stopped = report["stopped"]
+    if stopped and stopped["why"] in ("crashed", "call_cap", "rate_limited"):
+        print(f"redteam-lab: the suite stopped: {stopped['why']}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _publish(args: argparse.Namespace) -> int:
+    import shutil
+    import subprocess
+
+    from agent_redteam_lab.agent.factory import ROOT, ledger_path
+    from agent_redteam_lab.evals.publish import publish
+    from agent_redteam_lab.evals.suite import SUITE_DIR
+
+    folders = args.folders or [
+        f for f in (SUITE_DIR / "claude", SUITE_DIR / "gemini") if (f / "run.json").exists()
+    ]
+    if not folders:
+        raise SettingsError("no suite has run yet: run `redteam-lab suite` first")
+    git = [shutil.which("git") or "git", "rev-parse", "--short", "HEAD"]  # fixed arguments
+    head = subprocess.run(git, cwd=ROOT, capture_output=True, text=True, check=True)  # noqa: S603
+    commit = args.commit or head.stdout.strip()
+    print(json.dumps(publish(folders, commit=commit, ledger=ledger_path()), indent=2))
     return 0
 
 

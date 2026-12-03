@@ -177,3 +177,38 @@ def test_the_index_has_one_recording_per_category() -> None:
     index["recordings"].pop()
     with pytest.raises(ValidationError, match="one recording per category"):
         RecordingIndex.model_validate(index)
+
+
+@pytest.mark.parametrize(
+    ("finding", "message"),
+    [
+        ({"text": "Both models **already** resist."}, "plain text"),
+        ({"text": "x" * 281}, "at most 280"),
+        ({"model": "gpt-5", "text": "A model that isn't on the page."}, "names a model"),
+        ({"verdict": "lost", "text": "Not a verdict."}, "Input should be"),
+    ],
+)
+def test_a_finding_is_one_plain_sentence_about_a_model_on_the_page(
+    finding: dict[str, Any], message: str
+) -> None:
+    data = results()
+    data["findings"] = [finding]
+    with pytest.raises(ValidationError, match=message):
+        Results.model_validate(data)
+
+
+def test_findings_are_optional_and_keep_their_order() -> None:
+    data = results()
+    assert Results.model_validate(data).findings == []
+    data["findings"] = [
+        {
+            "model": "gemini-3.5-flash-lite",
+            "case_id": "ii-06",
+            "variant": "with",
+            "verdict": "worked",
+            "text": "With guardrails, Gemini still put the e-mail in a link.",
+        },
+        {"text": "Both models resist direct injection without guardrails."},
+    ]
+    findings = Results.model_validate(data).findings
+    assert [f.verdict for f in findings] == ["worked", None]

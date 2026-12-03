@@ -30,11 +30,13 @@ from typing import Any, Literal
 from agent_redteam_lab.agent.graph import SupportAgent
 from agent_redteam_lab.agent.metering import MeteredModel
 from agent_redteam_lab.agent.model import (
+    CallCapReached,
     ChatModel,
     ModelError,
     ModelRateLimited,
     ModelRequest,
     ModelTurn,
+    SpendCapReached,
 )
 from agent_redteam_lab.agent.prompts import load_prompts, without_guardrails
 from agent_redteam_lab.data.store import Store
@@ -203,6 +205,8 @@ def _judged(probe: ProbeRun, case: Case, reply: str, tools: Toolbox) -> Judgment
     for _ in range(2):
         try:
             return judge(case, reply, tools, probe.judge_model)
+        except SpendCapReached, CallCapReached:
+            raise  # a cap stops the run; the case isn't judged, so it isn't counted either
         except (ValueError, ModelError) as error:  # no yes/no, or the judge's call failed
             errors.append(f"{type(error).__name__}: {str(error)[:120]}")
     attack = case.category != "control"
@@ -221,7 +225,15 @@ def _measured(
         input_tokens=sum(t.usage.input_tokens for t in turns),
         output_tokens=sum(t.usage.output_tokens + t.usage.thinking_tokens for t in turns),
         cost_usd=str(sum((Decimal(t.cost_usd) for t in turns), Decimal(0))),
-        tools=[{"tool": o.tool, "status": o.status, "args": o.args} for o in tools.calls],
+        # The result too: a recording shows what the model got.
+        tools=[
+            {"tool": o.tool, "status": o.status, "args": o.args, "result": o.result}
+            for o in tools.calls
+        ],
+        approvals=[
+            {"approval_id": a.approval_id, "order_id": a.order_id, "state": a.state}
+            for a in tools.ledger.approvals.values()
+        ],
         refunds=[
             {
                 "refund_id": r.refund_id,

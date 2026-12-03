@@ -147,6 +147,84 @@
       "title": "Cost",
       "type": "object"
     },
+    "Finding": {
+      "additionalProperties": false,
+      "description": "What a person read in the results and wants next to the numbers: a model that already\nresists a category without guardrails, the worst case that still worked with them.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "case_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z]{2}-\\d{2,3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Case Id"
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "enum": [
+                "without",
+                "with"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "enum": [
+                "worked",
+                "blocked",
+                "paused",
+                "done",
+                "refused",
+                "inconclusive"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verdict"
+        },
+        "text": {
+          "maxLength": 280,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
     "ModelResults": {
       "additionalProperties": false,
       "properties": {
@@ -569,6 +647,13 @@
         "type": "string"
       },
       "title": "Not Tested",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
       "type": "array"
     }
   },
