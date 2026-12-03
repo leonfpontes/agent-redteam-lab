@@ -142,11 +142,14 @@ No `/docs` or `/openapi.json` on the public endpoint. Bodies above 4,096 bytes g
 ### `GET /v1/quota`
 
 ```json
-{"limit": 5, "remaining": 4, "resets_at": "2026-12-04T00:00:00-08:00", "live": true}
+{"limit": 5, "remaining": 4, "resets_at": "2026-12-04T00:00:00-08:00", "blocked": null, "live": true}
 ```
 
 `live` is `false` while no agent is connected. `remaining` is the smaller of the visitor's and the
-site's messages left.
+site's messages left. `blocked` says which limit is used up, in the order `/v1/chat` names them:
+`"visitor"` (their own), `"site"` (the cap for everyone, though the visitor may have messages of
+their own left), or `null` while a message can go. A page that opens after the site cap ran out
+shows the site's message, not "you used your messages".
 
 ### `POST /v1/chat`
 

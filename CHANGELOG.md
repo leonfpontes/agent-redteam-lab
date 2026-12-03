@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- `GET /v1/quota` says which limit is used up (`blocked`: `visitor`, `site` or null), so live
+  mode can tell a visitor whose own messages are left that the site's cap ran out.
 - The ticket webhook, `POST /webhooks/ticket`: HMAC-SHA256 over `{timestamp}.{body}` with
   `WEBHOOK_SECRET`, checked before anything is parsed; a 5-minute window; idempotent by
   `event_id`; the same daily limits as live mode; a ticket always opened, each with its own number. An n8n workflow that

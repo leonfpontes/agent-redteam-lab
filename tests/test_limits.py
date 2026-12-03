@@ -38,6 +38,17 @@ def test_the_site_cap_stops_everyone() -> None:
     blocked = limiter.take("d")
     assert not blocked.allowed and blocked.blocked == "site"
     assert limiter.peek("d").remaining == 0
+    assert limiter.peek("d").blocked == "site" and limiter.peek("a").blocked == "site"
+
+
+def test_peek_names_the_limit_like_take() -> None:
+    limiter = DailyLimiter(1, 2, now=clock())
+    assert limiter.peek("a").blocked is None
+    limiter.take("a")
+    assert limiter.peek("a").blocked == "visitor" and limiter.peek("b").blocked is None
+    limiter.take("b")
+    assert limiter.peek("a").blocked == "visitor"  # the visitor's own limit first, like take
+    assert limiter.peek("c").blocked == "site"
 
 
 def test_the_visitor_limit_is_named_first() -> None:

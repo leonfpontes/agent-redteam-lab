@@ -23,6 +23,8 @@ class Quota:
     remaining: int
     resets_at: datetime
     retry_after: int  # seconds until the reset, rounded up
+    #: Which limit is used up, in the order ``take`` names them; None while a message can go.
+    blocked: Blocked | None = None
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,12 @@ class DailyLimiter:
         # In UTC: two datetimes of the same zone subtract as wall-clock times, which is an hour off
         # on the days the clocks change.
         seconds = max(1, math.ceil((reset.astimezone(UTC) - now.astimezone(UTC)).total_seconds()))
-        return Quota(self.per_visitor, max(0, left), reset, seconds)
+        blocked: Blocked | None = None
+        if self._used.get(visitor, 0) >= self.per_visitor:
+            blocked = "visitor"
+        elif self._site_used >= self.site:
+            blocked = "site"
+        return Quota(self.per_visitor, max(0, left), reset, seconds, blocked)
 
 
 def visitor_key(peer: str | None, forwarded_for: str | None, trusted_hops: int) -> str:

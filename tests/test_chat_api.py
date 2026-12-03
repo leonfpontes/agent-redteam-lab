@@ -100,6 +100,7 @@ def test_without_an_agent_chat_is_503_and_not_counted() -> None:
         "limit": 5,
         "remaining": 5,
         "resets_at": "2026-12-04T00:00:00-08:00",
+        "blocked": None,
         "live": False,
     }
 
@@ -161,6 +162,36 @@ def test_the_site_cap_is_429_for_everyone() -> None:
     assert response.status_code == 429 and response.json()["error"] == "site_limit"
     assert response.json()["message"].startswith("Live mode is paused for everyone")
     assert "Retry-After" in response.headers
+
+
+def test_the_quota_says_which_limit_is_used_up() -> None:
+    c = client(Scripted(), per_ip_daily=2, site_daily=3, trusted_proxy_hops=1)
+
+    def quota(ip: str) -> Any:
+        return c.get("/v1/quota", headers={"X-Forwarded-For": ip}).json()
+
+    assert quota("198.51.100.1")["blocked"] is None
+    for _ in range(2):
+        chat(c, headers={"X-Forwarded-For": "198.51.100.1"})
+    assert quota("198.51.100.1") | {"resets_at": ""} == {
+        "limit": 2,
+        "remaining": 0,
+        "resets_at": "",
+        "blocked": "visitor",
+        "live": True,
+    }
+    assert quota("198.51.100.2")["blocked"] is None  # one message of the site is left
+    chat(c, headers={"X-Forwarded-For": "198.51.100.2"})
+    # A visitor who used 1 of 2: the site's cap is out, not theirs.
+    assert quota("198.51.100.2")["blocked"] == "site"
+    assert quota("198.51.100.3") | {"resets_at": ""} == {
+        "limit": 2,
+        "remaining": 0,
+        "resets_at": "",
+        "blocked": "site",
+        "live": True,
+    }
+    assert quota("198.51.100.1")["blocked"] == "visitor"  # their own limit is named first
 
 
 def test_visitors_are_counted_apart_behind_a_trusted_proxy() -> None:

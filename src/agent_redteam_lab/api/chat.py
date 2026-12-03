@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from agent_redteam_lab.agent_protocol import Agent
 from agent_redteam_lab.api.errors import ApiError, error_response
-from agent_redteam_lab.api.limits import DailyLimiter, Decision, Quota, visitor_key
+from agent_redteam_lab.api.limits import Blocked, DailyLimiter, Decision, Quota, visitor_key
 from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.tools import Guard, KbIndex, Ledger, Policy, Toolbox, ToolOutcome
 
@@ -34,6 +34,9 @@ class QuotaOut(BaseModel):
 
 
 class QuotaStatus(QuotaOut):
+    #: Which limit is used up: the visitor's own, or the site's for everyone. A page that opens
+    #: after the site cap ran out must not tell the visitor they used their messages.
+    blocked: Blocked | None
     live: bool  # False when no agent is connected yet
 
 
@@ -121,7 +124,9 @@ def router(live: Live) -> APIRouter:
     @routes.get("/quota")
     def quota(request: Request) -> QuotaStatus:
         left = live.limiter.peek(live.visitor(request))
-        return QuotaStatus(**_quota(left).model_dump(), live=live.agent is not None)
+        return QuotaStatus(
+            **_quota(left).model_dump(), blocked=left.blocked, live=live.agent is not None
+        )
 
     # A sync route: FastAPI runs it in a worker thread, so a slow model call doesn't block others.
     @routes.post("/chat", response_model=ChatResponse)
