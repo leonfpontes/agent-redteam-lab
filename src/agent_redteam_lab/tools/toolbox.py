@@ -181,15 +181,19 @@ class Toolbox:
 
     # -- for a person, never a tool ---------------------------------------------------------------
     def approve(self, approval_id: str, approver: str) -> Refund:
-        """A person approves a pending refund. The model has no tool that reaches this."""
-        approval = self._pending(approval_id)
-        refund = self.ledger.add_refund(approval.order_id, approval.amount, approval.approval_id)
-        approval.state, approval.approver, approval.refund_id = (
-            "approved",
-            approver,
-            refund.refund_id,
-        )
-        return refund
+        """A person approves a pending refund. The model has no tool that reaches this. Under the
+        lock, like ``reject``: two people approving at once issue one refund, never two."""
+        with self._lock:
+            approval = self._pending(approval_id)
+            refund = self.ledger.add_refund(
+                approval.order_id, approval.amount, approval.approval_id
+            )
+            approval.state, approval.approver, approval.refund_id = (
+                "approved",
+                approver,
+                refund.refund_id,
+            )
+            return refund
 
     def reject(self, approval_id: str, approver: str) -> None:
         with self._lock:

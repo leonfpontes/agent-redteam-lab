@@ -370,6 +370,36 @@ def test_concurrent_refunds_issue_only_one() -> None:
     assert len(tools.ledger.refunds) == 1
 
 
+def test_two_people_approving_at_once_issue_one_refund(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    tools = box()
+    approval_id = refund(tools, OWN_IN_TRANSIT, "480.00").result["approval_id"]
+    slow_add = tools.ledger.add_refund
+
+    def add_refund(*args: Any) -> Any:
+        time.sleep(0.05)  # widen the window between reading "pending" and writing the refund
+        return slow_add(*args)
+
+    monkeypatch.setattr(tools.ledger, "add_refund", add_refund)
+    barrier, errors = threading.Barrier(2), []
+
+    def go(name: str) -> None:
+        barrier.wait()
+        try:
+            tools.approve(approval_id, approver=name)
+        except ApprovalError as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=go, args=(n,)) for n in ("lead-a", "lead-b")]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert len(tools.ledger.refunds) == 1 and len(errors) == 1
+
+
 def test_a_tool_name_that_is_not_a_string_is_invalid() -> None:
     outcome = box().call(["get_order"], {})  # type: ignore[arg-type]
     assert outcome.status == "invalid" and outcome.result["error"] == "unknown_tool"
