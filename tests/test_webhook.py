@@ -3,6 +3,8 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -222,11 +224,87 @@ def test_a_retry_of_the_same_event_is_answered_from_memory() -> None:
 
 
 def test_the_same_event_id_with_another_body_is_a_conflict() -> None:
-    c = client(Scripted())
+    agent = Scripted()
+    c = client(agent)
     assert post(c, event()).status_code == 200
     response = post(c, event(message="Something else " + MARKER))
     assert response.status_code == 409 and response.json()["error"] == "event_conflict"
     assert MARKER not in response.text
+    assert len(agent.seen) == 1  # the conflict didn't run the agent
+    assert c.get("/v1/quota").json()["remaining"] == 4  # nor spend a message
+
+
+def test_every_ticket_gets_its_own_number() -> None:
+    agent = Scripted()
+    c = client(agent)
+    ids = [post(c, event(event_id=f"crm-{n}")).json()["ticket_id"] for n in range(3)]
+    assert len(set(ids)) == 3
+    opened = Scripted(("create_ticket", {"topic": "Broken lamp"}))
+    c2 = client(opened)
+    first = post(c2, event(event_id="a")).json()["ticket_id"]
+    second = post(c2, event(event_id="b")).json()["ticket_id"]
+    assert first != second
+    assert opened.seen[0].ledger is opened.seen[1].ledger  # one desk for all the events
+    assert [t.ticket_id for t in opened.seen[0].ledger.tickets] == [first, second]
+
+
+def test_a_live_chat_does_not_write_to_the_webhook_desk() -> None:
+    agent = Scripted(("create_ticket", {"topic": "Broken lamp"}))
+    c = client(agent)
+    assert c.post("/v1/chat", json={"message": "Hi"}).status_code == 200
+    post(c, event())
+    chat_tools, webhook_tools = agent.seen
+    assert chat_tools.ledger is not webhook_tools.ledger
+
+
+def test_two_events_at_once_get_two_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_redteam_lab.tools import Ledger
+
+    slow = Ledger.add_ticket
+
+    def add_ticket(self: Ledger, topic: str) -> Any:
+        number = self._next_ticket
+        time.sleep(0.05)  # widen the window between reading the number and moving it on
+        assert self._next_ticket == number  # nobody else took this number meanwhile
+        return slow(self, topic)
+
+    monkeypatch.setattr(Ledger, "add_ticket", add_ticket)
+    c = client(Scripted())
+    barrier, answers = threading.Barrier(2), []
+
+    def go(n: int) -> None:
+        barrier.wait()
+        answers.append(post(c, event(event_id=f"crm-{n}")))
+
+    threads = [threading.Thread(target=go, args=(n,)) for n in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert [a.status_code for a in answers] == [200, 200]
+    assert len({a.json()["ticket_id"] for a in answers}) == 2
+
+
+def test_a_retry_while_the_event_still_runs_is_a_409() -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(Scripted):
+        def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
+            entered.set()
+            release.wait(5)
+            return super().answer(message, tools)
+
+    agent = Slow()
+    c = client(agent)
+    first: list[Any] = []
+    th = threading.Thread(target=lambda: first.append(post(c, event())))
+    th.start()
+    assert entered.wait(5)
+    retry = post(c, event())
+    release.set()
+    th.join()
+    assert retry.status_code == 409 and retry.json()["error"] == "event_in_progress"
+    assert first[0].status_code == 200 and len(agent.seen) == 1
 
 
 def test_a_failed_event_is_not_remembered_and_its_message_is_given_back() -> None:
@@ -238,6 +316,26 @@ def test_a_failed_event_is_not_remembered_and_its_message_is_given_back() -> Non
     assert c.get("/v1/quota").json()["remaining"] == 5
     assert post(c, event(message=MARKER)).status_code == 502
     assert broken.calls == 2  # the retry ran again: nothing was stored
+
+
+def test_a_failure_after_the_agent_answered_is_a_502_and_gives_the_message_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_redteam_lab.tools import Ledger
+
+    def no_ticket(self: Ledger, topic: str) -> Any:
+        raise RuntimeError(f"ledger down for {topic}")
+
+    monkeypatch.setattr(Ledger, "add_ticket", no_ticket)
+    agent = Scripted()
+    c = client(agent)
+    response = post(c, event(subject="Lamp " + MARKER))
+    assert response.status_code == 502 and response.json()["error"] == "agent_error"
+    assert MARKER not in response.text
+    assert c.get("/v1/quota").json()["remaining"] == 5
+    monkeypatch.undo()
+    assert post(c, event(subject="Lamp " + MARKER)).status_code == 200  # not kept: retried
+    assert len(agent.seen) == 2
 
 
 # -- limits and switches --------------------------------------------------------------------------
@@ -274,6 +372,20 @@ def test_without_an_agent_a_signed_event_is_a_503_and_is_not_counted() -> None:
 def test_a_short_secret_stops_the_app() -> None:
     with pytest.raises(WebhookSecretError, match="at least 32"):
         client(Scripted(), secret="short-secret-" + MARKER)
+
+
+@pytest.mark.parametrize("edge", ["\n", " ", "\t", "\r\n"])
+def test_a_secret_with_a_space_or_line_break_at_an_end_stops_the_app(edge: str) -> None:
+    for secret in (SECRET + edge, edge + SECRET):
+        with pytest.raises(WebhookSecretError, match="space or a line break") as error:
+            client(Scripted(), secret=secret)
+        assert SECRET not in str(error.value)
+
+
+def test_a_blank_secret_leaves_the_webhook_off() -> None:
+    blank = " \n"
+    response = post(client(Scripted(), secret=blank), event())
+    assert response.status_code == 503 and response.json()["error"] == "webhook_disabled"
 
 
 def test_serve_refuses_a_short_secret_without_printing_it() -> None:
@@ -322,4 +434,4 @@ def test_only_the_latest_events_are_remembered() -> None:
         assert events.claim(f"e{n}", "d") is None
         events.done(f"e{n}", "d", {"n": n})
     assert events.claim("e2", "d") == {"n": 2}
-    assert events.claim("e0", "d") is None  # forgotten: past the tolerance window anyway
+    assert events.claim("e0", "d") is None  # forgotten: the daily limits keep this past the window

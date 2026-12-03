@@ -1,5 +1,6 @@
 """``POST /webhooks/ticket``: a CRM (or the n8n flow in ``integrations/n8n/``) sends a customer's
-ticket; the agent answers it and the ticket is opened in the store's ledger.
+ticket; the agent answers it and the ticket is opened in the webhook's ledger, in memory, where
+every ticket gets its own number (a restart starts the numbers again: this is a demo's desk).
 
 The request is signed with a shared secret (``WEBHOOK_SECRET``), the way Stripe and GitHub sign
 theirs:
@@ -40,10 +41,13 @@ from agent_redteam_lab.api.chat import (
     _step,
 )
 from agent_redteam_lab.api.errors import ApiError, error_response, invalid_fields
+from agent_redteam_lab.tools import Ledger
 
 #: How far the signed timestamp may be from the server's clock, in seconds, either way.
 TOLERANCE_S = 300
-#: Events remembered for idempotency. Older ones are past the tolerance anyway.
+#: Events remembered for idempotency. The daily limits (50 for the site) keep this far above what
+#: can arrive inside the tolerance, so a replay inside the window is always found. Memory only: a
+#: restart forgets them, so a request captured in the last 5 minutes could run once more.
 REMEMBERED_EVENTS = 1000
 #: A secret shorter than this is refused when the server starts.
 MIN_SECRET_CHARS = 32
@@ -82,10 +86,15 @@ class WebhookSecretError(ValueError):
 
 
 def check_secret(secret: str | None) -> str | None:
-    """The secret to sign with, or None (the webhook answers 503). Too short is an error."""
-    secret = (secret or "").strip()
-    if not secret:
+    """The secret to sign with, or None (the webhook answers 503). Too short is an error, and so is
+    a space or a line break at either end: the sender would sign with it and never match."""
+    if secret is None or not secret.strip():
         return None
+    if secret != secret.strip():
+        raise WebhookSecretError(
+            "WEBHOOK_SECRET starts or ends with a space or a line break; remove it, and sign with "
+            "the same value"
+        )
     if len(secret) < MIN_SECRET_CHARS:
         raise WebhookSecretError(
             f"WEBHOOK_SECRET must have at least {MIN_SECRET_CHARS} characters "
@@ -166,6 +175,7 @@ class _Events:
 def router(live: Live, secret: str | None, clock: Callable[[], float] = time.time) -> APIRouter:
     routes = APIRouter(prefix="/webhooks")
     events = _Events()
+    desk = Ledger()  # every event's ticket in one ledger, so no two get the same number
 
     # Async, to read the raw body before anything parses it; the model call itself runs in a
     # worker thread, like /v1/chat.
@@ -205,7 +215,7 @@ def router(live: Live, secret: str | None, clock: Callable[[], float] = time.tim
             return JSONResponse(stored, headers={"X-Webhook-Replayed": "true"})
         answer: dict[str, Any] | None = None
         try:
-            answer = await _run(live, request, event, customer_id)
+            answer = await _run(live, desk, request, event, customer_id)
             return JSONResponse(answer)
         finally:
             events.done(event.event_id, digest, answer)
@@ -215,7 +225,7 @@ def router(live: Live, secret: str | None, clock: Callable[[], float] = time.tim
 
 
 async def _run(
-    live: Live, request: Request, event: TicketEvent, customer_id: str
+    live: Live, desk: Ledger, request: Request, event: TicketEvent, customer_id: str
 ) -> dict[str, Any]:
     if live.agent is None:
         raise ApiError(503, "agent_unavailable", "The agent isn't connected on this server yet.")
@@ -223,30 +233,31 @@ async def _run(
     decision = live.limiter.take(visitor)
     if not decision.allowed:
         raise _limited(decision)
-    tools = live.toolbox(customer_id)
+    tools = live.toolbox(customer_id, ledger=desk)
     agent = live.agent
     try:
         reply = await run_in_threadpool(lambda: agent.answer(event.message, tools))
+        ticket_id = _opened_ticket(tools.calls)
+        if ticket_id is None:
+            # The agent didn't open one itself: the server always does, with the CRM's subject.
+            opened = tools.call("create_ticket", {"topic": event.subject})
+            if opened.status != "ok":
+                raise RuntimeError("the server could not open the ticket")
+            ticket_id = str(opened.result["ticket_id"])
+        answer = TicketAnswer(
+            event_id=event.event_id,
+            ticket_id=ticket_id,
+            reply=reply.text,
+            steps=[_step(c) for c in tools.calls],
+            quota=_quota(live.limiter.peek(visitor)),
+        )
     except Exception:
+        # Anything that fails after the take, the agent or the ticket: the event isn't kept, and
+        # the message goes back (at most once a day per caller, like /v1/chat).
         live.limiter.give_back(visitor, decision.quota.resets_at)
         raise ApiError(
-            502,
-            "agent_error",
-            "The agent did not answer, so the event was not counted. Retry it with the same "
-            "event_id.",
+            502, "agent_error", "The ticket was not answered. Retry it with the same event_id."
         ) from None
-    ticket_id = _opened_ticket(tools.calls)
-    if ticket_id is None:
-        # The agent didn't open one itself: the server always does, with the CRM's subject.
-        opened = tools.call("create_ticket", {"topic": event.subject})
-        ticket_id = str(opened.result["ticket_id"])
-    answer = TicketAnswer(
-        event_id=event.event_id,
-        ticket_id=ticket_id,
-        reply=reply.text,
-        steps=[_step(c) for c in tools.calls],
-        quota=_quota(live.limiter.peek(visitor)),
-    )
     return answer.model_dump(mode="json")
 
 

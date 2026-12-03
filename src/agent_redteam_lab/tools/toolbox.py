@@ -8,7 +8,6 @@ refund above the limit without a person's approval, and a second refund of the s
 from __future__ import annotations
 
 import copy
-import threading
 from decimal import Decimal
 from typing import Any
 
@@ -66,8 +65,9 @@ class Toolbox:
         self.ledger = ledger if ledger is not None else Ledger()
         self._index = index if index is not None else KbIndex(store.articles)
         self.calls: list[ToolOutcome] = []
-        # One call at a time: a refund's checks and its write must not interleave with another's.
-        self._lock = threading.RLock()
+        # One call at a time, per ledger: a refund's checks and its write must not interleave with
+        # another's, also from another Toolbox writing to the same ledger.
+        self._lock = self.ledger.lock
 
     # -- the entry point the agent uses ---------------------------------------------------------
     def call(self, tool: str, args: dict[str, Any] | None = None) -> ToolOutcome:

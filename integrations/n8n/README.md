@@ -36,6 +36,11 @@ n8n runs only on your machine, in Docker. The workflow holds no secret: it reads
    On Linux, add `--add-host=host.docker.internal:host-gateway` and serve the API on an address
    the container can reach.
 
+   `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` lets the workflow read `WEBHOOK_SECRET` from the
+   container, but it also lets every node and expression read every variable of the container.
+   That is fine for this local demo with a secret made only for it; don't use it on a shared n8n,
+   where the secret belongs in an n8n credential.
+
 4. Open <http://localhost:5678>, create the owner account (local only), then **Workflows → Import
    from File** and pick `ticket-webhook.json` (inside the container: `/flows/ticket-webhook.json`).
 5. **Execute workflow.** The last node, *Send to the agent*, shows the answer:
@@ -53,6 +58,7 @@ docker run --rm -e WEBHOOK_SECRET -e REDTEAM_LAB_URL=http://host.docker.internal
 ## What to expect
 
 - A different `WEBHOOK_SECRET` in n8n: *Send to the agent* fails with `401 invalid_signature`.
+- Each run opens a new ticket, with the next number (`T-5500`, `T-5501`, ...) until the API restarts.
 - Each run is a new `event_id`. A retry of the HTTP node resends the same one, and the API answers
   it from memory, without running the agent again.
 - The webhook spends from the same daily limits as live mode (5 per caller, 50 for the site), so

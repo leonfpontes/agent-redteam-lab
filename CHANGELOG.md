@@ -8,7 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 - The ticket webhook, `POST /webhooks/ticket`: HMAC-SHA256 over `{timestamp}.{body}` with
   `WEBHOOK_SECRET`, checked before anything is parsed; a 5-minute window; idempotent by
-  `event_id`; the same daily limits as live mode; a ticket always opened. An n8n workflow that
+  `event_id`; the same daily limits as live mode; a ticket always opened, each with its own number. An n8n workflow that
   calls it (`integrations/n8n/`), tested in n8n 1.123.4 in Docker.
 - Project skeleton: Python 3.14 with uv, ruff, mypy (strict) and pytest; a FastAPI app with
   `GET /health`; the container image; CI and the secret scan.

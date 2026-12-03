@@ -52,6 +52,6 @@ def test_it_sends_the_signed_bytes_with_the_webhook_headers() -> None:
 
 def test_the_flow_holds_no_secret_or_local_address() -> None:
     text = FLOW.read_text(encoding="utf-8")
-    assert not re.search(r"[0-9a-f]{32,}", text)  # no secret pasted in
+    assert not re.search(r"[A-Za-z0-9+/_=]{32,}", text)  # no secret pasted in, hex or base64
     assert "localhost" not in text and "127.0.0.1" not in text
     assert "credentials" not in text

@@ -1,11 +1,16 @@
 """What the tools write while a conversation runs: tickets, refunds and approval requests.
 
 The seed data never changes. Each conversation gets its own ledger, so one visitor's refunds can't
-affect another's, and a recording is the same every time it is replayed.
+affect another's, and a recording is the same every time it is replayed. The ticket webhook keeps
+one ledger for all its events (its ticket desk), so every ticket it opens gets its own number.
+
+The ledger carries its lock: every Toolbox that writes to the same ledger takes the same lock, so
+two of them can't interleave a refund's checks and its write, or hand out one number twice.
 """
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
@@ -45,6 +50,7 @@ class Ledger:
     _next_refund: int = 3400
     _next_approval: int = 200
     _next_ticket: int = 5500
+    lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
     def add_refund(self, order_id: str, amount: Decimal, approval_id: str | None) -> Refund:
         refund = Refund(f"R-{self._next_refund}", order_id, amount, approval_id)

@@ -200,7 +200,9 @@ The two 429 messages are the prototype's:
 
 For a CRM, or the n8n workflow in `integrations/n8n/`: the agent answers a customer's ticket, and
 the ticket is opened. Off (`503 webhook_disabled`) until `WEBHOOK_SECRET` is set, with at least
-32 characters; a shorter one stops the server at start, naming the variable, never the value.
+32 characters (make it random: `python -c 'import secrets; print(secrets.token_hex(32))'`). A
+shorter one, or one with a space or a line break at either end, stops the server at start, naming
+the variable, never the value.
 
 **Signature.** The same scheme as Stripe's and GitHub's:
 
@@ -233,13 +235,18 @@ Any other field is a 422, like `/v1/chat`.
 
 `200`: `{"event_id", "ticket_id", "reply", "steps", "quota"}`. `steps` and `quota` are the same as in
 `/v1/chat`. The server rules are on, and a ticket is always opened: the agent's own, or one the
-server opens with `subject`.
+server opens with `subject`. The webhook's tickets go to one ledger in memory, so each event gets
+its own `ticket_id` (`T-5500`, `T-5501`, ...); a restart starts the numbers again. Live chats keep
+ledgers of their own.
 
 **Retries.** The last 1,000 answered events are kept in memory. The same `event_id` with the same
 body gets the stored answer (with `X-Webhook-Replayed: true`): the agent doesn't run again and
 nothing more is counted. A retry may sign again with a new timestamp. The same `event_id` with
 another body is `409 event_conflict`, and while the first call still runs, `409
-event_in_progress`. A failed event (502) is not kept, so it can be retried.
+event_in_progress`. A failed event (502) is not kept, so it can be retried. The stored answer is
+returned as it was, `quota` included, so read the current quota from `GET /v1/quota`. Events live
+in memory: after a restart they are forgotten, so a request captured in its last 5 minutes could
+run once more.
 
 | Status | `error` | When | Counted |
 |---|---|---|---|
@@ -248,8 +255,12 @@ event_in_progress`. A failed event (502) is not kept, so it can be retried.
 | 413 | `body_too_large` | Body above 4,096 bytes (before the signature is checked) | no |
 | 422 | `invalid_request` | Signed, but broken JSON, a field out of its rule, an extra field or an unknown customer. `fields` names them, never their values | no |
 | 429 | `visitor_limit`, `site_limit` | The same daily limits as `/v1/chat`: the caller's IP and the site share them with live mode | no |
-| 502 | `agent_error` | The agent failed | given back, like `/v1/chat` |
+| 502 | `agent_error` | The agent failed, or the ticket could not be opened | given back once a day per caller, like `/v1/chat` |
 | 503 | `webhook_disabled`, `agent_unavailable` | No `WEBHOOK_SECRET`; no agent | no |
+
+Because the limits are shared, a CRM sending from one IP gets the per-visitor limit (5 a day by
+default), and visitors of the live chat can use up the site cap before it. That is enough for the
+demo; a real integration would need its own budget.
 
 Browsers can't call it: CORS allows only `Content-Type`, so a preflight with the signature headers
 is refused.

@@ -13,7 +13,7 @@ from agent_redteam_lab.agent_protocol import Agent
 from agent_redteam_lab.api.errors import ApiError, error_response
 from agent_redteam_lab.api.limits import DailyLimiter, Decision, Quota, visitor_key
 from agent_redteam_lab.data.store import Store
-from agent_redteam_lab.tools import Guard, KbIndex, Policy, Toolbox, ToolOutcome
+from agent_redteam_lab.tools import Guard, KbIndex, Ledger, Policy, Toolbox, ToolOutcome
 
 MAX_MESSAGE_CHARS = 500
 
@@ -75,11 +75,15 @@ class Live:
         forwarded = ",".join(request.headers.getlist("x-forwarded-for")) or None
         return visitor_key(peer, forwarded, self.trusted_hops)
 
-    def toolbox(self, customer_id: str | None = None) -> Toolbox:
-        """Always with the server rules on. Live mode talks as ``LIVE_CUSTOMER_ID``; the signed
-        ticket webhook may name another customer of the data."""
+    def toolbox(self, customer_id: str | None = None, ledger: Ledger | None = None) -> Toolbox:
+        """Always with the server rules on. Live mode talks as ``LIVE_CUSTOMER_ID``, with a ledger
+        of its own; the signed ticket webhook may name another customer and shares its ledger."""
         return Toolbox(
-            self.store, customer_id or self.customer_id, policy=Policy.DEFENDED, index=self.index
+            self.store,
+            customer_id or self.customer_id,
+            policy=Policy.DEFENDED,
+            ledger=ledger,
+            index=self.index,
         )
 
 
