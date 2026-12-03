@@ -18,5 +18,9 @@ E2E_PORT=4480 pnpm e2e                # the built demo in Chromium, desktop and 
 VITE_API_URL=https://… pnpm build     # the build for the host, with the live API's address
 ```
 
+In `pnpm dev`, `?simulate=` forces a state so every screen can be reviewed in the running demo:
+`loading`, `missing`, `invalid`, `recording-error`, `partial` (Scoreboard, Gemini view), and on
+Live `limit`, `global`, `down`, `running`, `answer`, `approval`. The build leaves it out.
+
 Every server takes its own port and fails on a busy one. Numbers never live in the code: a test
 (`src/prototype-values.test.ts`) fails if a value from the design prototype shows up in it.

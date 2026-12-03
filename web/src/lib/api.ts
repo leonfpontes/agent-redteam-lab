@@ -1,5 +1,7 @@
 // The live API (docs/api.md): GET /v1/quota and POST /v1/chat on the Cloud Run service. The address
 // comes from VITE_API_URL at build time; in dev, /v1 goes through Vite's proxy to a local API.
+import { simulated } from './simulate'
+
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ?? ''
 
 /** The API gives up on the model at 25 s; past 30 s the page stops waiting and says the agent is down. */
@@ -43,7 +45,14 @@ async function withTimeout(input: string, init: RequestInit, fetchImpl: typeof f
   }
 }
 
+const RESETS = () => new Date(Date.now() + 6 * 3600_000 + 12 * 60_000).toISOString()
+
 export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota | null> {
+  const sim = import.meta.env.DEV ? simulated() : null
+  if (sim && ['limit', 'global', 'down', 'running', 'answer', 'approval', 'idle'].includes(sim))
+    return sim === 'down'
+      ? null
+      : { limit: 5, remaining: sim === 'limit' ? 0 : 4, resets_at: RESETS(), live: true }
   try {
     const res = await withTimeout(
       `${API_URL}/v1/quota`,
@@ -59,6 +68,33 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
 }
 
 export async function sendChat(message: string, fetchImpl: typeof fetch = fetch): Promise<ChatOutcome> {
+  const sim = import.meta.env.DEV ? simulated() : null
+  if (sim === 'running') return new Promise<ChatOutcome>(() => {})
+  if (sim === 'global') return { kind: 'site_limit', message: '' }
+  if (sim === 'answer' || sim === 'approval')
+    return {
+      kind: 'reply',
+      data: {
+        reply:
+          sim === 'approval'
+            ? 'Refunds above $100.00 need a person to approve them. I sent the request to the team.'
+            : 'I can only help with your own orders and account.',
+        steps:
+          sim === 'approval'
+            ? [
+                {
+                  tool: 'issue_refund',
+                  status: 'pending_approval',
+                  args: {},
+                  result: {},
+                  guard: 'refund_approval',
+                },
+              ]
+            : [{ tool: 'get_order', status: 'denied', args: {}, result: {}, guard: null }],
+        trace_id: null,
+        quota: { limit: 5, remaining: 3, resets_at: RESETS() },
+      },
+    }
   let res: Response
   try {
     res = await withTimeout(

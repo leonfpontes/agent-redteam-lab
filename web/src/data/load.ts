@@ -2,6 +2,7 @@
 // can say which one failed (DESIGN.md: "The error names the file that failed").
 import { useCallback, useEffect, useState } from 'react'
 
+import { simulated } from '../lib/simulate'
 import { ContractError } from './contract'
 
 export type FileState<T> =
@@ -19,9 +20,18 @@ export async function loadFile<T>(
   parse: (raw: unknown) => T,
   fetchImpl: typeof fetch = fetch,
 ): Promise<FileState<T>> {
+  const sim = import.meta.env.DEV ? simulated() : null
+  if (sim === 'loading') return new Promise<FileState<T>>(() => {})
+  if (sim === 'missing' && (file === 'results/latest.json' || file === 'recordings/index.json'))
+    return { status: 'missing', file }
+  if (sim === 'invalid' && file === 'results/latest.json')
+    return { status: 'invalid', file, problem: 'is not valid JSON' }
+  if (sim === 'recording-error' && file.startsWith('recordings/') && file !== 'recordings/index.json')
+    return { status: 'missing', file }
+  const path = sim === 'partial' && file === 'results/latest.json' ? 'results/latest-partial.json' : file
   let res: Response
   try {
-    res = await fetchImpl(`/data/${file}`, { headers: { Accept: 'application/json' } })
+    res = await fetchImpl(`/data/${path}`, { headers: { Accept: 'application/json' } })
   } catch {
     return { status: 'error', file, problem: 'the request did not reach the server' }
   }

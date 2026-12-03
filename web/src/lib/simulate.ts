@@ -1,0 +1,10 @@
+// Dev only (pnpm dev): ?simulate= forces a state, so design review and QA can see every screen in
+// the running app. The build drops it (import.meta.env.DEV is false there).
+//
+// Files: loading · missing (no latest.json, no index) · invalid (latest.json is not JSON) ·
+//        recording-error (the open recording answers 404) · partial (Gemini waits for the daily limit)
+// Live:  limit · global · down · running · answer · approval
+export function simulated(): string | null {
+  if (!import.meta.env.DEV) return null
+  return new URLSearchParams(window.location.search).get('simulate')
+}

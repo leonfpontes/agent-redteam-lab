@@ -38,6 +38,9 @@ export function dataFiles(repo = REPO): Map<string, string> {
 
   const latest = pick(join(results, 'latest.json'), join(example, 'latest.json'))
   if (latest) files.set('results/latest.json', latest)
+  // ?simulate=partial (dev only) reads the example of the partial state.
+  if (process.env.NODE_ENV !== 'production' && existsSync(join(example, 'latest-partial.json')))
+    files.set('results/latest-partial.json', join(example, 'latest-partial.json'))
 
   const recDir = existsSync(join(repo, 'evals', 'recordings', 'index.json'))
     ? join(repo, 'evals', 'recordings')
