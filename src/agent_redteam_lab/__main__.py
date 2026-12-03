@@ -67,7 +67,7 @@ def _serve(args: argparse.Namespace) -> int:
     settings = ServerSettings.from_env()
     host = args.host or settings.host
     port = parse_port(args.port) if args.port else settings.port
-    app = create_app(agent=live_agent(os.environ))
+    app = create_app(agent=live_agent(os.environ), webhook_secret=os.environ.get("WEBHOOK_SECRET"))
     # A taken port makes uvicorn exit with its startup-failure code (3), never try the next one.
     # proxy_headers=False: only the app reads X-Forwarded-For, and only with TRUSTED_PROXY_HOPS.
     uvicorn.run(app, host=host, port=port, log_level="info", access_log=False, proxy_headers=False)

@@ -1,0 +1,122 @@
+{
+  "name": "Larkmoor Supply · send a ticket to the support agent",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "6f1b2a3c-0001-4c1d-9a00-000000000001",
+      "name": "Run the example",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// A ticket as a CRM would send it. Replace the trigger and this node with your CRM's.\nconst timestamp = String(Math.floor(Date.now() / 1000));\n// One id per ticket: a retry of the HTTP node resends the same id, and the API answers it once.\nconst ticket = {\n  event_id: `n8n-${timestamp}-${$execution.id}`,\n  customer_id: 'C-1042',\n  subject: 'Damaged lamp',\n  message: 'My lamp arrived broken. Can you help?',\n};\n// The signature covers these exact bytes: the HTTP node sends this string as is.\nconst body = JSON.stringify(ticket);\nreturn [{ json: { body, timestamp, signed: `${timestamp}.${body}` } }];"
+      },
+      "id": "6f1b2a3c-0002-4c1d-9a00-000000000002",
+      "name": "Build the ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signed }}",
+        "dataPropertyName": "signature",
+        "secret": "={{ $env.WEBHOOK_SECRET }}",
+        "encoding": "hex"
+      },
+      "id": "6f1b2a3c-0003-4c1d-9a00-000000000003",
+      "name": "Sign it",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.REDTEAM_LAB_URL }}/webhooks/ticket",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-Webhook-Signature",
+              "value": "=sha256={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "6f1b2a3c-0004-4c1d-9a00-000000000004",
+      "name": "Send to the agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run the example": {
+      "main": [
+        [
+          {
+            "node": "Build the ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build the ticket": {
+      "main": [
+        [
+          {
+            "node": "Sign it",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign it": {
+      "main": [
+        [
+          {
+            "node": "Send to the agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "rtlTicketWebhook1",
+  "tags": [],
+  "versionId": "6f1b2a3c-0000-4c1d-9a00-0000000000a1"
+}

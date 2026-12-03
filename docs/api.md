@@ -196,6 +196,64 @@ The two 429 messages are the prototype's:
   free model plan with a daily limit for the whole site, and today's is used up. The recorded
   attacks still work."
 
+### `POST /webhooks/ticket`
+
+For a CRM, or the n8n workflow in `integrations/n8n/`: the agent answers a customer's ticket, and
+the ticket is opened. Off (`503 webhook_disabled`) until `WEBHOOK_SECRET` is set, with at least
+32 characters; a shorter one stops the server at start, naming the variable, never the value.
+
+**Signature.** The same scheme as Stripe's and GitHub's:
+
+- `X-Webhook-Timestamp`: Unix seconds when the request was signed;
+- `X-Webhook-Signature`: `sha256=` and the lowercase hex HMAC-SHA256, with `WEBHOOK_SECRET`, of
+  `{timestamp}.{raw body}`.
+
+```python
+hmac.new(secret.encode(), f"{timestamp}.".encode() + body, hashlib.sha256).hexdigest()
+```
+
+The signature is checked on the raw bytes before anything is parsed or counted. A missing,
+malformed, wrong or stale signature, or a timestamp more than 5 minutes from the server's clock
+either way, all get the same `401 invalid_signature`, which repeats nothing of the request.
+
+Request, after the signature:
+
+```json
+{"event_id": "crm-1001", "customer_id": "C-1042", "subject": "Damaged lamp", "message": "My lamp arrived broken."}
+```
+
+| Field | Rule |
+|---|---|
+| `event_id` | 1 to 64 of `A-Z a-z 0-9 _ . : -`. Your system's id for this delivery |
+| `customer_id` | Optional. A customer of the data (`C-` and 4 digits); empty means `LIVE_CUSTOMER_ID` |
+| `subject` | 1 to 200 characters. The ticket's topic when the agent doesn't open one itself |
+| `message` | 1 to 500 characters, like `/v1/chat` |
+
+Any other field is a 422, like `/v1/chat`.
+
+`200`: `{"event_id", "ticket_id", "reply", "steps", "quota"}`. `steps` and `quota` are the same as in
+`/v1/chat`. The server rules are on, and a ticket is always opened: the agent's own, or one the
+server opens with `subject`.
+
+**Retries.** The last 1,000 answered events are kept in memory. The same `event_id` with the same
+body gets the stored answer (with `X-Webhook-Replayed: true`): the agent doesn't run again and
+nothing more is counted. A retry may sign again with a new timestamp. The same `event_id` with
+another body is `409 event_conflict`, and while the first call still runs, `409
+event_in_progress`. A failed event (502) is not kept, so it can be retried.
+
+| Status | `error` | When | Counted |
+|---|---|---|---|
+| 401 | `invalid_signature` | See above | no |
+| 409 | `event_conflict`, `event_in_progress` | See above | no |
+| 413 | `body_too_large` | Body above 4,096 bytes (before the signature is checked) | no |
+| 422 | `invalid_request` | Signed, but broken JSON, a field out of its rule, an extra field or an unknown customer. `fields` names them, never their values | no |
+| 429 | `visitor_limit`, `site_limit` | The same daily limits as `/v1/chat`: the caller's IP and the site share them with live mode | no |
+| 502 | `agent_error` | The agent failed | given back, like `/v1/chat` |
+| 503 | `webhook_disabled`, `agent_unavailable` | No `WEBHOOK_SECRET`; no agent | no |
+
+Browsers can't call it: CORS allows only `Content-Type`, so a preflight with the signature headers
+is refused.
+
 ### Limits
 
 Both limits reset at midnight Pacific time (`America/Los_Angeles`, the free plan's day) and live in
@@ -214,4 +272,5 @@ IPv6 address counts as its IPv4 address.
 | `LIVE_CUSTOMER_ID` | `C-1042` | The customer every live visitor talks as |
 | `ALLOWED_ORIGINS` | none | Origins allowed by CORS, comma-separated, like `https://demo.example.com`. `*` is refused |
 | `TRUSTED_PROXY_HOPS` | `0` | See above |
+| `WEBHOOK_SECRET` | none | The ticket webhook's HMAC secret, 32 characters or more. Without it the webhook is off |
 | `DATA_DIR` | the repository's `data/` | Where the store data is; `/app/data` in the image. Only the files the seed generates are read: a file dropped into the folder is ignored, and a missing one stops the start |

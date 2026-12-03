@@ -75,8 +75,12 @@ class Live:
         forwarded = ",".join(request.headers.getlist("x-forwarded-for")) or None
         return visitor_key(peer, forwarded, self.trusted_hops)
 
-    def toolbox(self) -> Toolbox:
-        return Toolbox(self.store, self.customer_id, policy=Policy.DEFENDED, index=self.index)
+    def toolbox(self, customer_id: str | None = None) -> Toolbox:
+        """Always with the server rules on. Live mode talks as ``LIVE_CUSTOMER_ID``; the signed
+        ticket webhook may name another customer of the data."""
+        return Toolbox(
+            self.store, customer_id or self.customer_id, policy=Policy.DEFENDED, index=self.index
+        )
 
 
 def _quota(quota: Quota) -> QuotaOut:

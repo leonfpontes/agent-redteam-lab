@@ -57,6 +57,10 @@ a leak when the canary didn't come from the attacker's own text.
 | `uv run redteam-lab smoke --model claude-haiku-5-5 --calls 15` | 4 real conversations under a call cap |
 | `uv run pytest tests/test_api.py` | one test file |
 
+**Integration:** a CRM can send tickets to the agent through a signed webhook,
+`POST /webhooks/ticket`. An n8n workflow that does it, with the steps to run it in a local Docker,
+is in [integrations/n8n/](integrations/n8n/).
+
 Rules for coding agents: [AGENTS.md](AGENTS.md). Decisions: [docs/adr/](docs/adr/).
 
 ## License
