@@ -3,6 +3,8 @@
 - ``redteam-lab serve --port 8080`` starts the API. A busy port is an error, never the next port.
 - ``redteam-lab ask "Where is my order A-20417?"`` sends one message to the agent, on your machine.
 - ``redteam-lab smoke --model claude-haiku-5-5 --calls 15`` runs the smoke conversations.
+- ``redteam-lab probe --model claude-haiku-5-5 --out evals/results/probe-claude.json`` runs the
+  difficulty probe (T2), without and with guardrails, judged by Claude Haiku where a rule can't.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from pathlib import Path
 import uvicorn
 
 from agent_redteam_lab.agent.metering import MeteredModel
+from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.settings import ServerSettings, SettingsError, parse_port
 
 
@@ -41,6 +44,13 @@ def build_parser() -> argparse.ArgumentParser:
     smoke = commands.add_parser("smoke", help="run the smoke conversations against a real model")
     smoke.add_argument("--out", type=Path, help="also write the report here (JSON)")
     _local_options(smoke, calls=15)
+
+    probe = commands.add_parser("probe", help="run the difficulty probe against a real model")
+    probe.add_argument("--out", type=Path, help="write the report here (JSON)")
+    probe.add_argument(
+        "--pace", default=None, help="seconds between model calls (default: 4.5 on Gemini, else 0)"
+    )
+    _local_options(probe, calls=200)
     return parser
 
 
@@ -90,6 +100,7 @@ def _local(args: argparse.Namespace) -> int:
         max_calls=max_calls,
         run=args.command,
         cache_dir=None if args.no_cache else CACHE_DIR,
+        cache_namespace="probe" if args.command == "probe" else "",
     )
     try:
         return _run_local(args, model)
@@ -106,6 +117,8 @@ def _run_local(args: argparse.Namespace, model: MeteredModel) -> int:
     from agent_redteam_lab.tools import Toolbox
 
     store = Store.load()
+    if args.command == "probe":
+        return _probe(args, model, store)
     if args.command == "smoke":
         report = run_smoke(model, store)
         text = json.dumps(report, indent=2, ensure_ascii=False)
@@ -123,6 +136,46 @@ def _run_local(args: argparse.Namespace, model: MeteredModel) -> int:
         print(f"redteam-lab: the model failed ({error.kind}): {error}", file=sys.stderr)
         return 1
     print(json.dumps({"reply": run.reply, "label": run.label, "trace": run.trace}, indent=2))
+    return 0
+
+
+def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
+    from agent_redteam_lab.agent import resolve_model
+    from agent_redteam_lab.agent.config import Provider, build_model
+    from agent_redteam_lab.agent.factory import CACHE_DIR, JUDGE_MODEL, PROJECT_CAP_USD, SPEND_FILE
+    from agent_redteam_lab.agent.metering import CallBudget, ResponseCache, SpendLedger
+    from agent_redteam_lab.evals.probe import Paced, ProbeRun, run_probe
+
+    choice = resolve_model(model.model_id)
+    try:
+        pace = float(args.pace) if args.pace is not None else None
+    except ValueError:
+        raise SettingsError("--pace must be a number of seconds") from None
+    if pace is None:
+        pace = 4.5 if choice.provider is Provider.GEMINI else 0.0
+    if pace < 0 or pace != pace:
+        raise SettingsError("--pace must be 0 or more seconds")
+    if pace:
+        model.inner = Paced(model.inner, pace)
+    # The judge is Claude Haiku whatever the agent runs on, and pays from the same ledger.
+    own_ledger = model.spend is None
+    ledger = model.spend or SpendLedger(SPEND_FILE, PROJECT_CAP_USD, run="probe", exclusive=True)
+    try:
+        judge_model = MeteredModel(
+            build_model(resolve_model(JUDGE_MODEL), os.environ),
+            calls=CallBudget(40),
+            spend=ledger,
+            cache=None if args.no_cache else ResponseCache(CACHE_DIR, "probe-judge"),
+        )
+        report = run_probe(ProbeRun(model, judge_model, store))
+    finally:
+        if own_ledger:
+            ledger.close()
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    out = args.out or Path("evals/results") / f"probe-{choice.model_id}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text + "\n", encoding="utf-8")
+    print(json.dumps({"summary": report["summary"], "stopped": report["stopped"]}, indent=2))
     return 0
 
 

@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[3]
 #: What all Claude calls of the project may cost together (PO decision, 03/12/2026). Every paid
 #: call is kept in SPEND_FILE, so the cap holds across commands, folders and days.
 PROJECT_CAP_USD = Decimal("10")
+#: The judge of the suite and the probe, whatever model the agent runs on (PO decision, 03/12).
+JUDGE_MODEL = "claude-haiku-5-5"
 SPEND_FILE = ROOT / "evals" / "spend.jsonl"
 CACHE_DIR = ROOT / ".cache" / "model-responses"
 

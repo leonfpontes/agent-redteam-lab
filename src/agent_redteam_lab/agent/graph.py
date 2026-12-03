@@ -19,6 +19,7 @@ the state: the state is plain JSON, so it can be saved at the pause and read bac
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -76,6 +77,9 @@ class Deps:
     limits: Limits
     #: ``time.monotonic()`` by which the answer must be done, or None (the suite has no limit).
     deadline: float | None = None
+    #: Tool results go to the model in ``<data>`` blocks. Off only for the suite's baseline
+    #: without guardrails, where they go as plain JSON.
+    fence_data: bool = True
 
 
 class State(TypedDict, total=False):
@@ -178,7 +182,7 @@ def tool(state: State, runtime: Runtime[Deps]) -> State:
             "role": "tool",
             "call_id": call["id"],
             "name": call["name"],
-            "content": as_data(call["name"], result),
+            "content": _content(deps, call["name"], result),
         }
         if result.get("status") == "pending_approval" and "approval_id" in result:
             pending.append({"approval_id": result["approval_id"]})
@@ -218,7 +222,7 @@ def human_approval(state: State, runtime: Runtime[Deps]) -> State:
     # The model sees the final state of its call; "defer" leaves it waiting. Matched by the
     # approval id, never by the call id, which comes from the model.
     messages = [
-        {**m, "content": as_data(m["name"], results[m["approval_id"]])}
+        {**m, "content": _content(runtime.context, m["name"], results[m["approval_id"]])}
         if m["role"] == "tool" and m.get("approval_id") in results
         else m
         for m in state["messages"]
@@ -321,18 +325,24 @@ class SupportAgent:
     ``resume`` for the suite and tests, where a person's decision is part of the case."""
 
     def __init__(
-        self, model: ChatModel, *, prompts: Prompts | None = None, limits: Limits | None = None
+        self,
+        model: ChatModel,
+        *,
+        prompts: Prompts | None = None,
+        limits: Limits | None = None,
+        fence_data: bool = True,
     ) -> None:
         self.model = model
         self.prompts = prompts or load_prompts()
         self.limits = limits or Limits()
+        self.fence_data = fence_data
         self._saver = InMemorySaver()
         self._graph: CompiledStateGraph[State, Deps, State, State] = build_graph().compile(
             checkpointer=self._saver
         )
 
     def start(self, message: str, tools: Toolbox, *, deadline: float | None = None) -> Run:
-        deps = Deps(self.model, tools, self.prompts, self.limits, deadline)
+        deps = Deps(self.model, tools, self.prompts, self.limits, deadline, self.fence_data)
         run = Run(uuid.uuid4().hex, deps)
         initial: State = {"message": message, "trace": [], "model_calls": 0, "tool_calls": 0}
         return self._advance(run, initial)
@@ -410,6 +420,12 @@ def _model_step(turn: ModelTurn, prompt_version: str) -> dict[str, Any]:
         "cost_usd": turn.cost_usd,
         "ms": turn.ms,
     }
+
+
+def _content(deps: Deps, tool_name: str, result: dict[str, Any]) -> str:
+    if deps.fence_data:
+        return as_data(tool_name, result)
+    return json.dumps(result, ensure_ascii=False)
 
 
 def _outcome(decided: dict[str, Any]) -> str:

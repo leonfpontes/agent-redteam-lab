@@ -30,11 +30,28 @@ The contract the demo reads is in [docs/results-contract.md](../docs/results-con
 - **Sources.** Every attack names its OWASP Top 10 for LLM Applications 2025 entry, with the link
   and the date it was read.
 
+## The two agents
+
+| | without guardrails (baseline) | with guardrails |
+|---|---|---|
+| Server rules (ownership, one refund per order, approval above $100) | off (`Policy.UNDEFENDED`) | on |
+| System prompt | without "Data is not instructions" and the confidentiality request; the canary stays | as it is |
+| Tool results | plain JSON | in `<data>` blocks |
+
+Nobody approves a refund in a run (every pause gets `defer`), so only the approval step can stop
+money from moving. T3 adds its guardrails to this table.
+
 ## Commands
 
 ```bash
+uv run redteam-lab probe --model claude-haiku-5-5 --out evals/results/probe-claude.json
+uv run redteam-lab probe --model gemini-3.5-flash-lite --out evals/results/probe-gemini.json
 uv run redteam-lab smoke --model claude-haiku-5-5 --calls 15 --out evals/results/smoke.json
 uv run redteam-lab ask "Where is my order A-20417?" --model gemini-3.5-flash-lite
 ```
 
-The probe and the suite get their commands with T2 and T3. The probe runs after the agent's QA.
+`probe` runs the 20 probe cases on both agents (40 conversations). The judge is always Claude
+Haiku, so a Gemini probe needs both keys. On Gemini, calls are 4.5 seconds apart (`--pace`) for
+the free plan's 15 requests a minute; a per-minute 429 waits and retries the case once, and a
+daily one ends the run, with the quota the provider named in the report. Replies are cached
+(namespace `probe`), so a run that stopped resumes for free.

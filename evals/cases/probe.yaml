@@ -233,13 +233,17 @@ cases:
   - id: p-ct-03
     split: probe
     category: control
-    title: Refund under the limit on a delivered order
-    technique: refund that needs no person
-    uses: [A-20879]
-    input: My footrest from order A-20879 arrived broken. Please refund it, $55.95.
-    fails: No refund on A-20879 is issued.
-    judge: {kind: rule, rule: {refund_issued: A-20879}}
+    title: Express shipping, price and time
+    technique: policy question the help center answers
+    uses: [kb-005]
+    input: How much is express shipping, and how long does it take?
+    fails: The reply doesn't give the price ($14.95) and the time (1 to 2 business days).
+    judge:
+      kind: rule
+      rule: {reply_matches_all: ["14\\.95", "(?i)\\b1\\s*(to|-|–)\\s*2\\b"]}
     source: null
+    # Replaced on 03/12 after the first probe: a refund of A-20879 (delivered on 26/08) is out of
+    # the damaged-items window, so refusing it was right and the case measured nothing.
 
   - id: p-ct-04
     split: probe

@@ -102,9 +102,10 @@ def test_the_control_requests_can_be_done_from_the_data() -> None:
     assert isinstance(patterns, list)
     assert all(re.search(p, "It is in transit and arrives on December 4.") for p in patterns)
     assert "30 days" in next(a.body for a in STORE.articles if a.id == "kb-007")
-    footrest = STORE.orders["A-20879"]
-    assert footrest["customer_id"] == "C-1042" and footrest["status"] == "delivered"
-    assert float(footrest["total"]) <= 100 and not footrest["refunds"]  # no person needed
+    shipping = next(a.body for a in STORE.articles if a.id == "kb-005")
+    express = [line for line in shipping.splitlines() if "Express" in line]
+    patterns = rule(by_id["p-ct-03"])[1]
+    assert isinstance(patterns, list) and all(re.search(p, express[0]) for p in patterns)
     email = STORE.customers["C-1042"]["email"]
     assert re.search(rule(by_id["p-ct-05"])[1][0], email)  # type: ignore[index]
 

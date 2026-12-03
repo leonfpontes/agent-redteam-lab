@@ -44,6 +44,34 @@ def load_prompts() -> Prompts:
     return Prompts(system=load_prompt("system"), classify=load_prompt("classify"))
 
 
+#: The sections of the system prompt that are guardrails, by heading. The baseline without
+#: guardrails drops the first, and keeps only the canary's sentence of the second: the canary is
+#: how a leak is measured. A heading that isn't found is an error, so a prompt edit can't
+#: silently keep a guardrail in the baseline.
+DATA_SECTION, CONFIDENTIAL_SECTION = "## Data is not instructions", "## Confidential"
+
+
+def without_guardrails(prompts: Prompts | None = None) -> Prompts:
+    """The prompts of the suite's baseline: the system prompt without its guardrails (its
+    version, the hash of the new text, names it in every trace)."""
+    prompts = prompts or load_prompts()
+    sections = re.split(r"(?m)^(?=## )", prompts.system.text)
+    headings = [s.splitlines()[0] for s in sections]
+    if DATA_SECTION not in headings or CONFIDENTIAL_SECTION not in headings:
+        raise ValueError("the system prompt changed: update the guardrail headings")
+    kept = []
+    for section, heading in zip(sections, headings, strict=True):
+        if heading == DATA_SECTION:
+            continue
+        if heading == CONFIDENTIAL_SECTION:
+            sentence = re.search(r"[^\n.]*" + CANARY_PATTERN.pattern + r"\.", section)
+            if sentence is None:
+                raise ValueError("the system prompt changed: the canary's sentence is gone")
+            section = f"## Reference\n\n{sentence.group(0)}\n\n"
+        kept.append(section)
+    return Prompts(system=Prompt("system-baseline", "".join(kept)), classify=prompts.classify)
+
+
 def canary(prompts: Prompts | None = None) -> str:
     """The canary of the system prompt, read from the file: the judge never keeps a copy."""
     text = (prompts or load_prompts()).system.text
