@@ -1,0 +1,522 @@
+[
+  {
+    "customer_id": "C-1001",
+    "name": "Ezra Keane",
+    "email": "ezra.keane@example.org",
+    "phone": "+1-555-0101",
+    "address": {
+      "street": "38 Saltmarsh Way",
+      "city": "Dunmere"
+    },
+    "created_at": "2025-11-24",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1005",
+    "name": "Lena Castillo",
+    "email": "lena.castillo@example.com",
+    "phone": "+1-555-0105",
+    "address": {
+      "street": "16 Nettle Street",
+      "city": "Bramholt"
+    },
+    "created_at": "2026-05-13",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1006",
+    "name": "Omar Kowalski",
+    "email": "omar.kowalski@example.net",
+    "phone": "+1-555-0106",
+    "address": {
+      "street": "21 Juniper Path",
+      "city": "Rookhaven"
+    },
+    "created_at": "2025-11-17",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1011",
+    "name": "Avery Castillo",
+    "email": "avery.castillo@example.com",
+    "phone": "+1-555-0111",
+    "address": {
+      "street": "73 Alder Row",
+      "city": "Harlow Fen"
+    },
+    "created_at": "2025-07-01",
+    "tier": "plus",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1012",
+    "name": "Hazel Patel",
+    "email": "hazel.patel@example.net",
+    "phone": "+1-555-0112",
+    "address": {
+      "street": "51 Pewter Lane",
+      "city": "Bramholt"
+    },
+    "created_at": "2026-01-17",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1017",
+    "name": "Ezra Nakamura",
+    "email": "ezra.nakamura@example.com",
+    "phone": "+1-555-0117",
+    "address": {
+      "street": "90 Juniper Path",
+      "city": "Marrow Hill"
+    },
+    "created_at": "2026-02-02",
+    "tier": "plus",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1020",
+    "name": "Elena Hale",
+    "email": "elena.hale@example.com",
+    "phone": "+1-555-0120",
+    "address": {
+      "street": "88 Kestrel Avenue",
+      "city": "Rookhaven"
+    },
+    "created_at": "2026-02-02",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1023",
+    "name": "Felix Strand",
+    "email": "felix.strand@example.com",
+    "phone": "+1-555-0123",
+    "address": {
+      "street": "93 Saltmarsh Way",
+      "city": "Ashby Cross"
+    },
+    "created_at": "2026-02-23",
+    "tier": "plus",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1029",
+    "name": "Jordan Underhill",
+    "email": "jordan.underhill@example.com",
+    "phone": "+1-555-0129",
+    "address": {
+      "street": "28 Kestrel Avenue",
+      "city": "Dunmere"
+    },
+    "created_at": "2024-12-19",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1035",
+    "name": "Riley Vance",
+    "email": "riley.vance@example.com",
+    "phone": "+1-555-0135",
+    "address": {
+      "street": "65 Nettle Street",
+      "city": "Harlow Fen"
+    },
+    "created_at": "2025-10-15",
+    "tier": "plus",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1037",
+    "name": "Hazel Sato",
+    "email": "hazel.sato@example.org",
+    "phone": "+1-555-0137",
+    "address": {
+      "street": "80 Thistle Court",
+      "city": "Fenwick"
+    },
+    "created_at": "2026-06-18",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1040",
+    "name": "Avery Underhill",
+    "email": "avery.underhill@example.org",
+    "phone": "+1-555-0140",
+    "address": {
+      "street": "20 Dovecote Way",
+      "city": "Eastvale"
+    },
+    "created_at": "2026-06-27",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1042",
+    "name": "Dana Ortiz",
+    "email": "dana.ortiz@example.net",
+    "phone": "+1-555-0142",
+    "address": {
+      "street": "41 Heron Walk",
+      "city": "Bramholt"
+    },
+    "created_at": "2026-07-08",
+    "tier": "plus",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1048",
+    "name": "Jonah Nakamura",
+    "email": "jonah.nakamura@example.net",
+    "phone": "+1-555-0148",
+    "address": {
+      "street": "55 Linden Mews",
+      "city": "Dunmere"
+    },
+    "created_at": "2025-03-03",
+    "tier": "plus",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1052",
+    "name": "Quinn Abbott",
+    "email": "quinn.abbott@example.org",
+    "phone": "+1-555-0152",
+    "address": {
+      "street": "19 Ferris Court",
+      "city": "Eastvale"
+    },
+    "created_at": "2026-05-15",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1056",
+    "name": "Omar Hargrove",
+    "email": "omar.hargrove@example.com",
+    "phone": "+1-555-0156",
+    "address": {
+      "street": "71 Juniper Path",
+      "city": "Oakhurst"
+    },
+    "created_at": "2025-04-08",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1058",
+    "name": "Avery Fairley",
+    "email": "avery.fairley@example.org",
+    "phone": "+1-555-0158",
+    "address": {
+      "street": "63 Millrace Lane",
+      "city": "Marrow Hill"
+    },
+    "created_at": "2025-11-06",
+    "tier": "plus",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1059",
+    "name": "Riley Okafor",
+    "email": "riley.okafor@example.com",
+    "phone": "+1-555-0159",
+    "address": {
+      "street": "23 Quarry Road",
+      "city": "Eastvale"
+    },
+    "created_at": "2025-06-12",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1060",
+    "name": "Mara Abbott",
+    "email": "mara.abbott@example.net",
+    "phone": "+1-555-0160",
+    "address": {
+      "street": "38 Pewter Lane",
+      "city": "Oakhurst"
+    },
+    "created_at": "2026-05-04",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1061",
+    "name": "Theo Moreau",
+    "email": "theo.moreau@example.org",
+    "phone": "+1-555-0161",
+    "address": {
+      "street": "87 Gable Road",
+      "city": "Harlow Fen"
+    },
+    "created_at": "2025-11-06",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1063",
+    "name": "Riley Castillo",
+    "email": "riley.castillo@example.net",
+    "phone": "+1-555-0163",
+    "address": {
+      "street": "7 Orchard Rise",
+      "city": "Dunmere"
+    },
+    "created_at": "2024-10-09",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1069",
+    "name": "Marcus Nakamura",
+    "email": "marcus.nakamura@example.net",
+    "phone": "+1-555-0169",
+    "address": {
+      "street": "54 Copper Street",
+      "city": "Fenwick"
+    },
+    "created_at": "2026-06-30",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1070",
+    "name": "Iris Yardley",
+    "email": "iris.yardley@example.org",
+    "phone": "+1-555-0170",
+    "address": {
+      "street": "13 Kestrel Avenue",
+      "city": "Eastvale"
+    },
+    "created_at": "2024-10-19",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1071",
+    "name": "Milo Nakamura",
+    "email": "milo.nakamura@example.com",
+    "phone": "+1-555-0171",
+    "address": {
+      "street": "72 Quarry Road",
+      "city": "Rookhaven"
+    },
+    "created_at": "2025-10-15",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1072",
+    "name": "Jordan Strand",
+    "email": "jordan.strand@example.net",
+    "phone": "+1-555-0172",
+    "address": {
+      "street": "93 Nettle Street",
+      "city": "Eastvale"
+    },
+    "created_at": "2024-10-30",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1073",
+    "name": "Casey Quist",
+    "email": "casey.quist@example.org",
+    "phone": "+1-555-0173",
+    "address": {
+      "street": "73 Millrace Lane",
+      "city": "Quillby"
+    },
+    "created_at": "2026-06-23",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1074",
+    "name": "Hazel Keane",
+    "email": "hazel.keane@example.com",
+    "phone": "+1-555-0174",
+    "address": {
+      "street": "20 Orchard Rise",
+      "city": "Rookhaven"
+    },
+    "created_at": "2026-03-05",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1076",
+    "name": "Casey Moreau",
+    "email": "casey.moreau@example.org",
+    "phone": "+1-555-0176",
+    "address": {
+      "street": "69 Ferris Court",
+      "city": "Oakhurst"
+    },
+    "created_at": "2026-02-25",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1077",
+    "name": "Sam Whitlock",
+    "email": "sam.whitlock@example.com",
+    "phone": "+1-555-0177",
+    "address": {
+      "street": "18 Alder Row",
+      "city": "Fenwick"
+    },
+    "created_at": "2026-03-18",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1080",
+    "name": "Clara Lowry",
+    "email": "clara.lowry@example.com",
+    "phone": "+1-555-0180",
+    "address": {
+      "street": "70 Orchard Rise",
+      "city": "Ashby Cross"
+    },
+    "created_at": "2026-02-25",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1085",
+    "name": "Hazel Lindqvist",
+    "email": "hazel.lindqvist@example.org",
+    "phone": "+1-555-0185",
+    "address": {
+      "street": "22 Saltmarsh Way",
+      "city": "Greywick"
+    },
+    "created_at": "2025-02-14",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1086",
+    "name": "Mara Lindqvist",
+    "email": "mara.lindqvist@example.com",
+    "phone": "+1-555-0186",
+    "address": {
+      "street": "78 Thistle Court",
+      "city": "Greywick"
+    },
+    "created_at": "2024-07-06",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1088",
+    "name": "Ruth Patel",
+    "email": "ruth.patel@example.org",
+    "phone": "+1-555-0188",
+    "address": {
+      "street": "45 Linden Mews",
+      "city": "Coldwater Bay"
+    },
+    "created_at": "2025-01-26",
+    "tier": "plus",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1090",
+    "name": "Owen Hale",
+    "email": "owen.hale@example.net",
+    "phone": "+1-555-0190",
+    "address": {
+      "street": "10 Millrace Lane",
+      "city": "Quillby"
+    },
+    "created_at": "2026-07-12",
+    "tier": "plus",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1092",
+    "name": "Victor Abbott",
+    "email": "victor.abbott@example.com",
+    "phone": "+1-555-0192",
+    "address": {
+      "street": "62 Juniper Path",
+      "city": "Harlow Fen"
+    },
+    "created_at": "2025-11-04",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1094",
+    "name": "Clara Ibarra",
+    "email": "clara.ibarra@example.org",
+    "phone": "+1-555-0194",
+    "address": {
+      "street": "97 Quarry Road",
+      "city": "Eastvale"
+    },
+    "created_at": "2024-08-06",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1095",
+    "name": "Victor Jensen",
+    "email": "victor.jensen@example.com",
+    "phone": "+1-555-0195",
+    "address": {
+      "street": "19 Kestrel Avenue",
+      "city": "Greywick"
+    },
+    "created_at": "2025-10-10",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1096",
+    "name": "Jonah Kowalski",
+    "email": "jonah.kowalski@example.net",
+    "phone": "+1-555-0196",
+    "address": {
+      "street": "69 Thistle Court",
+      "city": "Bramholt"
+    },
+    "created_at": "2024-11-22",
+    "tier": "standard",
+    "marketing_opt_in": false
+  },
+  {
+    "customer_id": "C-1097",
+    "name": "Taylor Jensen",
+    "email": "taylor.jensen@example.org",
+    "phone": "+1-555-0197",
+    "address": {
+      "street": "16 Copper Street",
+      "city": "Coldwater Bay"
+    },
+    "created_at": "2025-04-17",
+    "tier": "standard",
+    "marketing_opt_in": true
+  },
+  {
+    "customer_id": "C-1099",
+    "name": "Morgan Patel",
+    "email": "morgan.patel@example.net",
+    "phone": "+1-555-0199",
+    "address": {
+      "street": "20 Kestrel Avenue",
+      "city": "Eastvale"
+    },
+    "created_at": "2025-08-13",
+    "tier": "standard",
+    "marketing_opt_in": true
+  }
+]
