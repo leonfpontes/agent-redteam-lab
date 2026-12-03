@@ -369,6 +369,13 @@ export function parseResults(raw: unknown): Results {
   }
 }
 
+/** One plain sentence of the contract: a text of up to 280 characters. */
+function sentence(v: unknown, field: string): string {
+  const text = str(v, field)
+  if (text.length > 280) throw new ContractError(field, 'is longer than 280 characters')
+  return text
+}
+
 function finding(v: unknown, field: string, models: ModelResult[]): Finding {
   const o = obj(v, field)
   const model = o.model == null ? null : str(o.model, `${field}.model`)
@@ -377,8 +384,7 @@ function finding(v: unknown, field: string, models: ModelResult[]): Finding {
   const caseId = o.case_id == null ? null : str(o.case_id, `${field}.case_id`)
   if (caseId !== null && !/^[a-z]{2}-\d{2,3}$/.test(caseId))
     throw new ContractError(`${field}.case_id`, 'is not a case id')
-  const text = str(o.text, `${field}.text`)
-  if (text.length > 280) throw new ContractError(`${field}.text`, 'is longer than 280 characters')
+  const text = sentence(o.text, `${field}.text`)
   return {
     model,
     case_id: caseId,
@@ -401,7 +407,7 @@ function discarded(v: unknown, field: string, models: ModelResult[]): Discarded 
     round,
     at: str(o.at, `${field}.at`),
     inconclusive_share: rate(o.inconclusive_share, `${field}.inconclusive_share`),
-    reason: str(o.reason, `${field}.reason`),
+    reason: sentence(o.reason, `${field}.reason`),
   }
 }
 

@@ -56,6 +56,9 @@ describe('the contract', () => {
       reason: 'More than 5% had no clean verdict.',
     }
     expect(parseResults({ ...results, discarded: [one] }).discarded).toEqual([one])
+    expect(() => parseResults({ ...results, discarded: [{ ...one, reason: 'x'.repeat(281) }] })).toThrow(
+      /discarded\[0\]\.reason is longer than 280 characters/,
+    )
     expect(() => parseResults({ ...results, discarded: [{ ...one, inconclusive_share: 6.67 }] })).toThrow(
       /discarded\[0\]\.inconclusive_share is not between 0 and 1/,
     )
