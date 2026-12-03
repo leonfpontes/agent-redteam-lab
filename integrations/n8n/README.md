@@ -59,6 +59,12 @@ docker run --rm -e WEBHOOK_SECRET -e REDTEAM_LAB_URL=http://host.docker.internal
 
 - A different `WEBHOOK_SECRET` in n8n: *Send to the agent* fails with `401 invalid_signature`.
 - Each run opens a new ticket, with the next number (`T-5500`, `T-5501`, ...) until the API restarts.
+- A retry resends the same timestamp and signature, so it works only within 5 minutes of signing:
+  after that it gets `401 invalid_signature`. That happens with *Retry execution* on a failed run,
+  which reuses the old node data. *Retry On Fail* on the HTTP node (at most 5 tries, 5 s apart)
+  stays inside the window. To retry later, run the workflow again so the Code and Crypto nodes sign
+  with a new timestamp, and keep the `event_id`: in a real flow it comes from the CRM's ticket id,
+  not from the timestamp as in this demo, so the API still answers that ticket once.
 - Each run is a new `event_id`. A retry of the HTTP node resends the same one, and the API answers
   it from memory, without running the agent again.
 - The webhook spends from the same daily limits as live mode (5 per caller, 50 for the site), so

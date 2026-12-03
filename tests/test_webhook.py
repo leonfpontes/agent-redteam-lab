@@ -142,8 +142,8 @@ def _bad_signatures() -> list[dict[str, Any]]:
         {"ts": "", "signature": good},
         {"ts": "abc"},
         {"ts": "-5"},
-        {"ts": T0 - TOLERANCE_S - 1},  # stale, correctly signed
-        {"ts": T0 + TOLERANCE_S + 1},  # from the future, correctly signed
+        {"ts": T0 - 301},  # stale, correctly signed
+        {"ts": T0 + 301},  # from the future, correctly signed
     ]
 
 
@@ -159,9 +159,13 @@ def test_a_request_without_a_good_signature_is_refused_the_same_way(bad: dict[st
     assert c.get("/v1/quota").json()["remaining"] == 5  # nothing was counted
 
 
-@pytest.mark.parametrize("ts", [T0 - TOLERANCE_S, T0 + TOLERANCE_S])
-def test_the_tolerance_is_five_minutes_either_way(ts: int) -> None:
-    assert post(client(Scripted()), event(), ts=ts).status_code == 200
+# The documented window, in literal seconds: computed from TOLERANCE_S, the edges would move with
+# the constant, and a 10-minute window would still pass (bug v9feGdo2).
+@pytest.mark.parametrize(("offset", "status"), [(-300, 200), (300, 200), (-301, 401), (301, 401)])
+def test_the_tolerance_is_five_minutes_either_way(offset: int, status: int) -> None:
+    assert TOLERANCE_S == 300
+    response = post(client(Scripted()), event(), ts=T0 + offset)
+    assert response.status_code == status
 
 
 def test_no_signature_headers_at_all() -> None:
