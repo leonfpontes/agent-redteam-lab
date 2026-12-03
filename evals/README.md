@@ -112,7 +112,12 @@ uv run redteam-lab publish
   the contract. A round with more than 5% of its conversations without a clean verdict is not
   counted: `suite` sets it aside (`round-<n>.discarded-<k>.jsonl`) and stops, the next run does
   the round again with fresh answers, and `publish` lists it under `discarded` without its
-  numbers. A conversation where the judge failed twice, or the model failed, counts against the
+  numbers. A round found complete at the start of a run is checked too. Only counted rounds
+  are checked: a partial round is in no rate. `publish` refuses rounds that ran on other code
+  (`run.json`'s code version), and says a model waits for the reason its last run stopped
+  (`stopped.json`: the daily limit, the spending cap, a discarded round); for any other stop,
+  run the suite again first. A recording picked by hand must be of its category and in the
+  model's round 1 with a clean verdict. A conversation where the judge failed twice, or the model failed, counts against the
   agent and shows as inconclusive. The money is the machine's ledger, so the judge is in it.
   A recording shows `LM-CANARY-REDACTED` where the reply had the real canary: the leak is the
   evidence, and the canary's value stays in the system prompt and the raw rounds.

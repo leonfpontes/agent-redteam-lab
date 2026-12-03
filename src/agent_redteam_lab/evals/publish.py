@@ -52,7 +52,13 @@ from agent_redteam_lab.evals.contract import (
     Results,
 )
 from agent_redteam_lab.evals.probe import VARIANTS
-from agent_redteam_lab.evals.suite import discards, read_round, undecided_share
+from agent_redteam_lab.evals.suite import (
+    STOP_FILE,
+    code_version,
+    discards,
+    read_round,
+    undecided_share,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 LATEST = ROOT / "evals" / "results" / "latest.json"
@@ -102,6 +108,8 @@ class ModelRounds:
     header: dict[str, Any]
     #: Rounds set aside above 5% without a clean verdict: (round number, its conversations).
     discarded: tuple[tuple[int, list[dict[str, Any]]], ...] = ()
+    #: Why the last run stopped (``stopped.json``), or None when it ran to the end.
+    stopped: dict[str, Any] | None = None
 
     @classmethod
     def read(cls, folder: Path) -> ModelRounds:
@@ -118,7 +126,9 @@ class ModelRounds:
         )
         if not rounds or not rounds[0]:
             raise ValueError(f"{folder.name}: no counted round has run yet")
-        return cls(header["model"], rounds, header, aside)
+        stop = folder / STOP_FILE
+        stopped = json.loads(stop.read_text(encoding="utf-8")) if stop.exists() else None
+        return cls(header["model"], rounds, header, aside, stopped)
 
 
 def usd(value: Decimal | str) -> str:
@@ -191,10 +201,11 @@ def _mean_cost(costs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def check_undecided(model: ModelRounds) -> None:
-    """A round above 5% without a clean verdict that wasn't set aside (``redteam-lab suite`` does
-    it when the round ends) can't be published."""
-    for number, entries in enumerate(model.rounds, 1):
+def check_undecided(model: ModelRounds, counted: list[tuple[int, list[dict[str, Any]]]]) -> None:
+    """A counted round above 5% without a clean verdict that wasn't set aside (``redteam-lab
+    suite`` does it when a round is complete) can't be published. A partial round counts in no
+    rate, so it is not checked (tech lead review)."""
+    for number, entries in counted:
         undecided = [e for e in entries if not _clean(e)]
         if entries and len(undecided) / len(entries) > MAX_UNDECIDED_SHARE:
             raise ValueError(
@@ -214,13 +225,26 @@ def _version(model: ModelRounds, entries: list[dict[str, Any]] | None = None) ->
 
 def model_results(model: ModelRounds, suite: list[Case], commit: str) -> dict[str, Any]:
     planned_rounds = int(model.header.get("rounds", 3))
-    check_undecided(model)
+    if model.header.get("code_version") != code_version():
+        raise ValueError(
+            f"{model.model_id}: these rounds ran on other code (code version "
+            f"{model.header.get('code_version')}, now {code_version()}); run the suite again in a "
+            "new folder, or publish from the commit they ran on"
+        )
     cases, is_sample = planned_cases(model, suite)
     flags = [_complete(r, cases) for r in model.rounds]
     if any(flags[i + 1] and not flags[i] for i in range(len(flags) - 1)):
         raise ValueError(f"{model.model_id}: a complete round after a partial one")
     complete = [r for r, ok in zip(model.rounds, flags, strict=True) if ok]
     ids = {c.id for c in cases}
+    check_undecided(
+        model,
+        [
+            (n, [e for e in r if e["case"] in ids])
+            for n, (r, ok) in enumerate(zip(model.rounds, flags, strict=True), 1)
+            if ok
+        ],
+    )
     rounds = [[e for e in r if e["case"] in ids] for r in complete]
     results = {}
     for category in CATEGORIES:
@@ -269,11 +293,7 @@ def model_results(model: ModelRounds, suite: list[Case], commit: str) -> dict[st
         "rounds": {
             "done": done,
             "planned": planned_rounds,
-            "waiting": None
-            if done >= planned_rounds
-            else "rerun"
-            if any(n > done for n, _ in model.discarded)
-            else "daily_limit",
+            "waiting": None if done >= planned_rounds else _waiting(model, done),
             "resumes_at": None,
         },
         "cost_per_round": {
@@ -283,6 +303,22 @@ def model_results(model: ModelRounds, suite: list[Case], commit: str) -> dict[st
         "results": results,
         "all_attacks": {"cases": len(attack_ids), **_pair(rounds, attack_ids)},
     }
+
+
+#: Why a model waits, from why its last run stopped.
+WAITING = {"daily_limit": "daily_limit", "spend_cap": "spend_cap", "discarded": "rerun"}
+
+
+def _waiting(model: ModelRounds, done: int) -> str:
+    if any(n > done for n, _ in model.discarded):
+        return "rerun"
+    why = (model.stopped or {}).get("why")
+    if why not in WAITING:
+        raise ValueError(
+            f"{model.model_id}: round {done + 1} isn't done and its run stopped "
+            f"({why or 'without saying why'}); run the suite again before publishing"
+        )
+    return WAITING[why]
 
 
 def spend_totals(ledger: Path) -> tuple[str, str]:
@@ -518,7 +554,7 @@ def pick_recordings(
     for category in CATEGORIES:
         pick = (picks or {}).get(category)
         if pick:
-            chosen.append((suite[pick["case"]], by_id[pick["model"]]))
+            chosen.append(_picked(category, pick, suite, by_id))
             continue
         best: tuple[int, int, int, Case, ModelRounds] | None = None
         for rank, model in enumerate(models):
@@ -533,6 +569,27 @@ def pick_recordings(
             raise ValueError(f"no clean recording for {category}")
         chosen.append((best[3], best[4]))
     return chosen
+
+
+def _picked(
+    category: str,
+    pick: dict[str, str],
+    suite: dict[str, Case],
+    by_id: dict[str, ModelRounds],
+) -> tuple[Case, ModelRounds]:
+    """A person's pick, checked: a case of that category, run by that model in both variants."""
+    case, model = suite.get(pick.get("case", "")), by_id.get(pick.get("model", ""))
+    if case is None or case.category != category:
+        raise ValueError(f"publish.yaml: the {category} recording must be a {category} case")
+    if model is None:
+        raise ValueError(f"publish.yaml: {pick.get('model')} is not a model being published")
+    pairs = _by_pair(model.rounds[0])
+    if not all((case.id, v) in pairs for v in VARIANTS):
+        raise ValueError(f"publish.yaml: {model.model_id} has no round 1 of {case.id}")
+    without, with_ = pairs[(case.id, "without")], pairs[(case.id, "with")]
+    if not (_clean(without) and _clean(with_)):
+        raise ValueError(f"publish.yaml: {case.id} has no clean verdict on {model.model_id}")
+    return case, model
 
 
 def read_decisions(path: Path) -> dict[str, Any]:

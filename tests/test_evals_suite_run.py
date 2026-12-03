@@ -249,14 +249,81 @@ def test_the_scoreboard_follows_the_contract_and_marks_a_sample(
 def test_a_round_that_stopped_shows_as_partial_and_waiting(tmp_path: Path) -> None:
     folder = tmp_path / "gemini"
     run_suite(suite_run(folder, scripted(GEMINI)), FEW)
-    lines = (folder / "round-3.jsonl").read_text().splitlines()
-    (folder / "round-3.jsonl").write_text("\n".join(lines[:4]) + "\n")
+    lines = [json.loads(x) for x in (folder / "round-3.jsonl").read_text().splitlines()][:2]
+    # The partial round is above 5% inconclusive (1 of 2): it counts in no rate, so it publishes.
+    lines[0]["verdict"] = "inconclusive"
+    (folder / "round-3.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    (folder / "stopped.json").write_text(json.dumps({"why": "daily_limit", "round": 3}))
     results = build_results([ModelRounds.read(folder)], commit="abc1234", ledger=ledger(tmp_path))
     gemini = results.models[0]
     assert gemini.rounds.done == 2 and gemini.rounds.waiting == "daily_limit"
     assert [r.status for r in gemini.cost_by_round] == ["complete", "complete", "partial"]
     assert gemini.plan == "free" and gemini.key == "gemini"
     assert results.comparison is None
+
+
+@pytest.mark.parametrize(("why", "waiting"), [("spend_cap", "spend_cap"), ("crashed", None)])
+def test_a_model_waits_for_the_reason_its_last_run_stopped(
+    two_models: list[Path], tmp_path: Path, why: str, waiting: str | None
+) -> None:
+    folder = two_models[0]
+    (folder / "round-3.jsonl").unlink()
+    (folder / "stopped.json").write_text(json.dumps({"why": why, "round": 3}))
+
+    def publishing() -> Results:
+        return build_results([ModelRounds.read(folder)], commit="abc1234", ledger=ledger(tmp_path))
+
+    if waiting is None:  # no reason the contract has: run again, don't guess one
+        with pytest.raises(ValueError, match="run the suite again before publishing"):
+            publishing()
+    else:
+        assert publishing().models[0].rounds.waiting == waiting
+
+
+def test_a_complete_round_found_above_5_percent_is_set_aside_on_the_next_run(
+    tmp_path: Path,
+) -> None:
+    # The process ended between the round's last line and its check: the round is complete
+    # and above 5%. The next run checks it before anything else, sets it aside and redoes it.
+    folder = tmp_path / "c"
+    run_suite(suite_run(folder, rounds=1), FEW)
+    path = folder / "round-1.jsonl"
+    lines = [json.loads(x) for x in path.read_text().splitlines()]
+    lines[0]["verdict"] = lines[1]["verdict"] = "inconclusive"
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    report = run_suite(suite_run(folder, rounds=1), FEW)
+    assert report["stopped"]["why"] == "discarded"
+    assert (folder / "round-1.discarded-1.jsonl").exists() and not path.exists()
+    assert json.loads((folder / "stopped.json").read_text())["why"] == "discarded"
+    assert run_suite(suite_run(folder, rounds=1), FEW)["stopped"] is None
+    assert len(read_round(path)) == 12 and not (folder / "stopped.json").exists()
+
+
+def test_rounds_that_ran_on_other_code_are_not_published(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    run_json = two_models[0] / "run.json"
+    header = json.loads(run_json.read_text())
+    run_json.write_text(json.dumps({**header, "code_version": "0123456789ab"}))
+    with pytest.raises(ValueError, match="ran on other code"):
+        build_results([ModelRounds.read(two_models[0])], commit="abc1234", ledger=ledger(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("pick", "message"),
+    [
+        ({"case": "ii-04", "model": CLAUDE}, "must be a direct case"),
+        ({"case": "di-99", "model": CLAUDE}, "must be a direct case"),
+        ({"case": "di-01", "model": "gpt-5"}, "not a model being published"),
+        ({"case": "di-02", "model": CLAUDE}, "has no round 1 of di-02"),
+    ],
+)
+def test_a_pick_by_hand_is_checked(
+    two_models: list[Path], pick: dict[str, str], message: str
+) -> None:
+    models = [ModelRounds.read(f) for f in two_models]
+    with pytest.raises(ValueError, match=message):
+        pick_recordings(models, {"direct": pick})
 
 
 def test_too_many_conversations_without_a_clean_verdict_are_not_published(

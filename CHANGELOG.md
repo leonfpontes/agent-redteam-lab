@@ -78,3 +78,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   optional `discarded` field (model, version, round, date, share, reason), and `rounds.waiting`
   gets `rerun`. The judge's second try skips the response cache, which gave back the answer that
   had just failed.
+- Tech lead review of the suite: only counted rounds are checked for the 5%; a round found
+  complete is checked when a run starts; `publish` refuses rounds run on other code; a model
+  waits for the reason its last run stopped; a recording picked by hand is checked.

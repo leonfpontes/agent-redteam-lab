@@ -159,30 +159,51 @@ def run_suite(run: SuiteRun, cases: list[Case] | None = None) -> dict[str, Any]:
         path = run.folder / f"round-{number}.jsonl"
         done = {(e["case"], e["variant"]) for e in read_round(path)}
         todo = [(c, v) for c in ordered(cases) for v in VARIANTS if (c.id, v) not in done]
-        if not todo:
-            continue
-        _namespace(run, number)
-        run.log(f"round {number}: {len(todo)} conversations left")
-        stopped = _run_round(run, context, agents, todo, path)
-        if stopped or _left(path, cases):
-            stopped = stopped or {"why": "skipped", "detail": "some cases wait for the next run"}
-            stopped["round"] = number
+        if todo:
+            _namespace(run, number)
+            run.log(f"round {number}: {len(todo)} conversations left")
+            stopped = _run_round(run, context, agents, todo, path)
+            if stopped or _left(path, cases):
+                stopped = stopped or {
+                    "why": "skipped",
+                    "detail": "some cases wait for the next run",
+                }
+                stopped["round"] = number
+                break
+        # Every complete round, also one found complete (a run that ended between its last line
+        # and this check): idempotent, since a discarded round is renamed (tech lead review).
+        stopped = _discard_if_undecided(run.folder, number, path)
+        if stopped:
             break
-        share = undecided_share(read_round(path))
-        if share > MAX_UNDECIDED_SHARE:
-            # Not counted (PO, 03/12): set aside for the scoreboard's "discarded", run again.
-            aside = path.with_name(
-                f"round-{number}.discarded-{len(discards(run.folder, number)) + 1}.jsonl"
-            )
-            path.rename(aside)
-            stopped = {
-                "why": "discarded",
-                "round": number,
-                "inconclusive_share": round(share, 4),
-                "detail": f"set aside as {aside.name}; the next run does the round again",
-            }
-            break
+    _write_stop(run.folder, stopped)
     return {"folder": str(run.folder), "stopped": stopped, "rounds": progress(run.folder, cases)}
+
+
+def _discard_if_undecided(folder: Path, number: int, path: Path) -> dict[str, Any] | None:
+    share = undecided_share(read_round(path))
+    if share <= MAX_UNDECIDED_SHARE:
+        return None
+    # Not counted (PO, 03/12): set aside for the scoreboard's "discarded", run again.
+    aside = path.with_name(f"round-{number}.discarded-{len(discards(folder, number)) + 1}.jsonl")
+    path.rename(aside)
+    return {
+        "why": "discarded",
+        "round": number,
+        "inconclusive_share": round(share, 4),
+        "detail": f"set aside as {aside.name}; the next run does the round again",
+    }
+
+
+#: Why the last run stopped (``stopped.json``), for the scoreboard's ``rounds.waiting``.
+STOP_FILE = "stopped.json"
+
+
+def _write_stop(folder: Path, stopped: dict[str, Any] | None) -> None:
+    path = folder / STOP_FILE
+    if stopped is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_text(json.dumps(stopped, indent=2) + "\n", encoding="utf-8")
 
 
 def undecided_share(entries: list[dict[str, Any]]) -> float:
