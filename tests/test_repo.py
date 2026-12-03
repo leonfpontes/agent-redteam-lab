@@ -4,6 +4,7 @@ be public, and tests only read files that ship with it."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import stat
@@ -106,6 +107,11 @@ ALLOWED_EMAIL = re.compile(
 EMAIL = re.compile(r"[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.IGNORECASE)
 BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|sqlite|db|bin)$", re.IGNORECASE)
 LOCKFILE = "uv.lock"
+# Text in the pixels of an image is out of reach of every scan (PO decision, 03/12): an image is
+# committed only after a person looked at it in QA, and it is listed here with the sha256 of the
+# bytes they saw. A new image, or a changed one, fails until it is reviewed again.
+IMAGE = re.compile(r"\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?)$", re.IGNORECASE)
+REVIEWED_IMAGES: dict[str, str] = {}
 # A path on someone's machine: macOS, Linux and Windows home folders, the home shortcuts of the
 # shells, and a climb out of the repository.
 LOCAL_PATH = re.compile(
@@ -281,6 +287,17 @@ def test_no_pdf_in_the_repository() -> None:
     # A PDF's text can hide in fonts and encodings that no scan reads, so none is committed: review
     # PDFs stay with the team, outside the repository.
     assert [f for f in repo_files() if f.lower().endswith(".pdf")] == []
+
+
+def test_every_image_was_looked_at_by_a_person() -> None:
+    images = {
+        f: hashlib.sha256((ROOT / f).read_bytes()).hexdigest()
+        for f in repo_files()
+        if IMAGE.search(f)
+    }
+    unreviewed = {f: digest for f, digest in images.items() if REVIEWED_IMAGES.get(f) != digest}
+    assert unreviewed == {}, "look at each image in QA, then list it in REVIEWED_IMAGES"
+    assert set(REVIEWED_IMAGES) <= set(images), "a reviewed image is gone: remove it from the list"
 
 
 def test_the_claude_key_never_goes_to_the_image_or_the_cloud() -> None:

@@ -184,3 +184,47 @@ def test_no_pdf_is_committed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(test_repo, "repo_files", lambda: ["README.md", "docs/Review.PDF"])
     with pytest.raises(AssertionError):
         test_repo.test_no_pdf_in_the_repository()
+
+
+# -- images: only after a person looked at them (PO decision, 03/12) -------------------------------
+
+
+def image_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, data: bytes) -> None:
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(test_repo, "ROOT", tmp_path)
+    monkeypatch.setattr(test_repo, "repo_files", lambda: ["README.md", name])
+
+
+@pytest.mark.parametrize("name", ["web/public/og.png", "docs/shot.JPG", "web/public/favicon.ico"])
+def test_an_image_nobody_reviewed_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    image_repo(monkeypatch, tmp_path, name, b"\x89PNG\r\n\x1a\n pixels only")
+    with pytest.raises(AssertionError, match="look at each image"):
+        test_repo.test_every_image_was_looked_at_by_a_person()
+
+
+def test_a_reviewed_image_passes_and_a_changed_one_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import hashlib
+
+    seen = b"\x89PNG\r\n\x1a\n the pixels QA looked at"
+    image_repo(monkeypatch, tmp_path, "web/public/og.png", seen)
+    listed = {"web/public/og.png": hashlib.sha256(seen).hexdigest()}
+    monkeypatch.setattr(test_repo, "REVIEWED_IMAGES", listed)
+    test_repo.test_every_image_was_looked_at_by_a_person()
+    (tmp_path / "web/public/og.png").write_bytes(seen + b" and a name drawn on top")
+    with pytest.raises(AssertionError, match="look at each image"):
+        test_repo.test_every_image_was_looked_at_by_a_person()
+
+
+def test_a_reviewed_image_that_is_gone_must_leave_the_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(test_repo, "ROOT", tmp_path)
+    monkeypatch.setattr(test_repo, "repo_files", lambda: ["README.md"])
+    monkeypatch.setattr(test_repo, "REVIEWED_IMAGES", {"web/public/old.png": "0" * 64})
+    with pytest.raises(AssertionError, match="is gone"):
+        test_repo.test_every_image_was_looked_at_by_a_person()
