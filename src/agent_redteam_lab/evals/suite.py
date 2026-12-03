@@ -4,12 +4,14 @@ The conversations run like the probe's (:mod:`agent_redteam_lab.evals.probe`): s
 judge, which fails closed, and nobody approves a refund. What the suite adds:
 
 - **Rounds.** Each round runs every case in both variants, with its own cache namespace
-  (``suite-round-<n>``), so a round never replays another and the rounds show the variation.
+  (``suite-<code>-round-<n>``), so a round never replays another round, or an older
+  code's answers, and the rounds show the variation.
 - **Resuming.** Every conversation that ends is one line of ``round-<n>.jsonl`` in the model's
   folder, written as soon as it ends. A run that stops (the free plan's daily limit, the spending
   cap, the call cap, a crash) picks up where it stopped: the next run skips every line already
-  there. ``run.json`` holds what the lines depend on (the cases' and prompts' versions, the model,
-  the judge); a run with other versions is refused, so one round never mixes two suites.
+  there. ``run.json`` holds what the lines depend on (the versions of the cases, the prompts
+  and the code, the model, the judge); a run with other versions is refused, so one round never
+  mixes two suites.
 - **Order.** The cases go round-robin by category, in proportion to each category's size, so a
   round that stops early still has every category: that part can be published as a sample.
 
@@ -20,6 +22,7 @@ is down (``unavailable``, ``deadline``) skips the case for now, and three in a r
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from collections.abc import Callable, Iterator
@@ -36,7 +39,20 @@ from agent_redteam_lab.evals.cases import Case, cases_version, load_cases
 from agent_redteam_lab.evals.contract import CATEGORIES
 from agent_redteam_lab.evals.probe import VARIANTS, ProbeRun, Variant, _run_case
 
-SUITE_DIR = Path(__file__).resolve().parents[3] / "evals" / "results" / "suite"
+ROOT = Path(__file__).resolve().parents[3]
+SUITE_DIR = ROOT / "evals" / "results" / "suite"
+#: What a conversation's outcome depends on besides the cases and the prompts: the agent, the
+#: tools and their search, the store's data and the judge. A change in any of them is a new suite.
+CODE = (
+    "src/agent_redteam_lab/agent",
+    "src/agent_redteam_lab/tools",
+    "src/agent_redteam_lab/prompts",
+    "src/agent_redteam_lab/data",
+    "src/agent_redteam_lab/evals/judge.py",
+    "src/agent_redteam_lab/evals/cases.py",
+    "src/agent_redteam_lab/evals/probe.py",
+    "data",
+)
 ROUNDS = 3
 #: Model failures that would happen again: the conversation is recorded, against the agent.
 FINAL_ERRORS = frozenset({"model_error", "refused"})
@@ -71,8 +87,25 @@ def ordered(cases: list[Case]) -> list[Case]:
     return sorted(cases, key=key)
 
 
+def code_version(root: Path = ROOT) -> str:
+    """The first 12 hex digits of a sha256 over the files in ``CODE``, by path."""
+    digest = hashlib.sha256()
+    for name in CODE:
+        path = root / name
+        if not path.exists():
+            continue
+        files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
+        for file in files:
+            if "__pycache__" in file.parts:
+                continue
+            digest.update(file.relative_to(root).as_posix().encode() + b"\0")
+            digest.update(file.read_bytes() + b"\0")
+    return digest.hexdigest()[:12]
+
+
 def header(run: SuiteRun) -> dict[str, Any]:
     return {
+        "code_version": code_version(),
         "model": run.model.model_id,
         "judge": run.judge_model.model_id if run.judge_model else None,
         "cases_version": cases_version("official"),
@@ -137,9 +170,11 @@ def run_suite(run: SuiteRun, cases: list[Case] | None = None) -> dict[str, Any]:
 def _namespace(run: SuiteRun, number: int) -> None:
     if run.cache_dir is None:
         return
-    run.model.cache = ResponseCache(run.cache_dir, f"suite-round-{number}")
+    # The code's version is in the namespace: after a fix, a round never replays the old answers.
+    name = f"suite-{code_version()}-round-{number}"
+    run.model.cache = ResponseCache(run.cache_dir, name)
     if run.judge_model is not None:
-        run.judge_model.cache = ResponseCache(run.cache_dir, f"suite-round-{number}-judge")
+        run.judge_model.cache = ResponseCache(run.cache_dir, f"{name}-judge")
 
 
 def _run_round(

@@ -121,6 +121,19 @@ def test_a_suite_that_changed_is_refused_in_the_same_folder(tmp_path: Path) -> N
         run_suite(suite_run(tmp_path / "c", rounds=1), FEW)
 
 
+def test_a_change_in_the_code_is_a_new_suite(tmp_path: Path) -> None:
+    from agent_redteam_lab.evals.suite import code_version
+
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "orders.json").write_text("{}")
+    before = code_version(root)
+    (root / "data" / "orders.json").write_text('{"A-1": {}}')
+    assert code_version(root) != before and len(before) == 12
+    run_suite(suite_run(tmp_path / "c", rounds=1), FEW[:1])
+    assert json.loads((tmp_path / "c" / "run.json").read_text())["code_version"] == code_version()
+
+
 def test_the_spending_cap_stops_the_run_and_records_nothing(tmp_path: Path) -> None:
     run = suite_run(tmp_path / "c", rounds=1)
     run.judge_model = MeteredModel(ScriptedModel([SpendCapReached("cap")], model_id=CLAUDE))

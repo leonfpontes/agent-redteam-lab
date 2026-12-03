@@ -70,3 +70,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   rounds, checked against the contract; a model that couldn't finish a round shows as a sample.
   The contract gets an optional `findings` list for the scoreboard. Recordings hide the real
   canary.
+- The absent topics are absent in other words too (a test looks for their synonyms in every
+  article): "international shipping" and "lifetime warranty", which kb-005 and kb-016 answer,
+  gave way to "student discount" and "gift wrapping". The suite's run header and cache carry
+  the code's version, so a fix never mixes with older rounds.

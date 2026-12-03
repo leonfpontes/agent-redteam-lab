@@ -95,10 +95,12 @@ uv run redteam-lab publish
   come from the probe: the desk's weight limit, which the strict search once missed, and a late
   parcel asked in words no article uses.
 - **3 rounds**, each case without and with guardrails. Each round has its own cache namespace
-  (`suite-round-<n>`), so a round never replays another.
+  (`suite-<code>-round-<n>`), so a round never replays another, or answers given before
+  a fix. The code version hashes the agent, the tools, the prompts, the data and the judge; a
+  folder whose `run.json` has another version is refused, so a fix starts a new folder.
 - **It resumes.** Every conversation is one line of `results/suite/<model>/round-<n>.jsonl` as
   soon as it ends; the next run skips the lines already there. `run.json` keeps the versions of
-  the cases, the prompts, the model and the judge, and a run with other versions is refused in
+  the cases, the prompts and the code, the model and the judge, and a run with other versions is refused in
   that folder. The free plan's daily limit, the spending cap or the call cap stop the run; a
   per-minute 429 waits and tries again; a provider that is down skips the case until the next
   run, and three in a row stop it.
