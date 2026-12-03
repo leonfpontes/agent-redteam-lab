@@ -58,3 +58,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   closed (asked again once, then `inconclusive`, counted against the agent, and the run fails
   past 5%); a report survives any exception; refunds and tickets are judged from the ledger; the
   lock is taken after the model is built; `--pace` refuses NaN and infinity.
+- Tech lead review of the T2 delta: the probe's report goes to the checkout's `evals/results/`
+  wherever the command runs; tests for the exit code 1 of a failed probe and for a ticket opened
+  without its number in the reply.

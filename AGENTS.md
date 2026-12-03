@@ -33,7 +33,7 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
   runs only with `REDTEAM_PAID_TESTS=1`.
 - Prompts live in `src/agent_redteam_lab/prompts/`, never in code; changing one changes its
   version in every trace and misses the cache.
-- Every Claude call is written to the machine's ledger, `~/.local/state/agent-redteam-lab/spend.jsonl` (or
+- Every Claude call is written to the machine's ledger, `.local/state/agent-redteam-lab/spend.jsonl` in the home folder (or
   `REDTEAM_STATE_DIR`), outside every checkout, and counts against the project's $10 cap. All
   worktrees share it. `redteam-lab spend` shows it, `--merge FILE` adds an older ledger without
   counting a line twice, `--export` writes the published copy `evals/spend.jsonl`; commit that

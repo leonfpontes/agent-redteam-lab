@@ -19,7 +19,7 @@ The contract the demo reads is in [docs/results-contract.md](../docs/results-con
 ## Rules
 
 - **The $10 cap covers every Claude call of the project.** Each call reserves its worst case
-  before it starts, and the cap counts the machine's ledger, `~/.local/state/agent-redteam-lab/spend.jsonl`, outside every checkout:
+  before it starts, and the cap counts the machine's ledger, `.local/state/agent-redteam-lab/spend.jsonl` in the home folder, outside every checkout:
   every worktree counts against the same total, and no `git reset` lowers it. A call that fails
   after it was sent counts its worst case, marked `unconfirmed`.
 - **One paid run at a time.** A paid run (Claude) holds `spend.jsonl.lock`, next to the ledger,

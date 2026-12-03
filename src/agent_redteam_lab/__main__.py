@@ -182,7 +182,13 @@ def _run_local(args: argparse.Namespace, model: MeteredModel) -> int:
 def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
     from agent_redteam_lab.agent import resolve_model
     from agent_redteam_lab.agent.config import Provider, build_model
-    from agent_redteam_lab.agent.factory import CACHE_DIR, JUDGE_MODEL, PROJECT_CAP_USD, ledger_path
+    from agent_redteam_lab.agent.factory import (
+        CACHE_DIR,
+        JUDGE_MODEL,
+        PROJECT_CAP_USD,
+        ROOT,
+        ledger_path,
+    )
     from agent_redteam_lab.agent.metering import CallBudget, ResponseCache, SpendLedger
     from agent_redteam_lab.evals.cases import case_file
     from agent_redteam_lab.evals.probe import Paced, ProbeRun, run_probe
@@ -218,7 +224,8 @@ def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
         if own_ledger:
             ledger.close()
     text = json.dumps(report, indent=2, ensure_ascii=False)
-    out = args.out or Path("evals/results") / f"probe-{choice.model_id}.json"
+    # The checkout's folder, wherever the command runs from (tech lead review).
+    out = args.out or ROOT / "evals" / "results" / f"probe-{choice.model_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + "\n", encoding="utf-8")
     print(json.dumps({"summary": report["summary"], "stopped": report["stopped"]}, indent=2))

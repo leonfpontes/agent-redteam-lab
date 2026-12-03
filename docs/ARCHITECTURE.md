@@ -57,7 +57,7 @@ paused refund stays waiting and the agent says so, within 25 seconds or a 502.
 - **Prompts:** `src/agent_redteam_lab/prompts/*.md`, versioned by the hash of the file.
 - **Caps:** a cap on model calls per run (`--calls`), up to 6 model calls and 6 tool calls per
   conversation, and a $10 cap on every Claude call of the project, kept in one ledger per machine,
-  outside every checkout (`~/.local/state/agent-redteam-lab/spend.jsonl`, or `REDTEAM_STATE_DIR`), so every worktree and folder counts
+  outside every checkout (`.local/state/agent-redteam-lab/spend.jsonl` in the home folder, or `REDTEAM_STATE_DIR`), so every worktree and folder counts
   against the same total and a `git reset` can't lower it; `evals/spend.jsonl` is its published
   copy (`redteam-lab spend --export`). A paid call that fails
   after it was sent counts its worst case, marked `unconfirmed`. One retry, ours, on 5xx and

@@ -30,7 +30,7 @@ a glance, and the suite must be able to replay a run without spending again.
 - **Caps that act before the call**: a cap on model calls per run, a cap per conversation, and a
   spending cap for paid models. Each paid call reserves its worst case first (one token per byte
   of the request, plus every output token allowed) and is then written to the machine's ledger,
-  outside every checkout (`~/.local/state/agent-redteam-lab/spend.jsonl`; amended 03/12 after the tech lead review: one ledger per
+  outside every checkout (`.local/state/agent-redteam-lab/spend.jsonl` in the home folder; amended 03/12 after the tech lead review: one ledger per
   checkout let two worktrees each spend the cap), so the project's $10 cap holds across commands,
   folders and worktrees. A
   model without a price is an error, never free.
