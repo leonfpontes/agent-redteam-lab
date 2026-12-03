@@ -7,7 +7,8 @@ import { vi } from 'vitest'
 import { App } from '../App'
 import { index, recordings, results, store } from './fixtures'
 
-export type Answer = { status?: number; body?: unknown; raw?: string } | (() => Promise<Response>)
+export type Answer =
+  { status?: number; body?: unknown; raw?: string } | ((init?: RequestInit) => Promise<Response>)
 
 export function exampleFiles(): Record<string, Answer> {
   const files: Record<string, Answer> = {
@@ -25,7 +26,7 @@ export function stubFetch(table: Record<string, Answer>) {
     const key = `${init?.method && init.method !== 'GET' ? `${init.method} ` : ''}${url.pathname}`
     const a = table[key] ?? table[url.pathname]
     if (!a) return new Response('Not found', { status: 404 })
-    if (typeof a === 'function') return a()
+    if (typeof a === 'function') return a(init)
     return new Response(a.raw ?? JSON.stringify(a.body ?? {}), {
       status: a.status ?? 200,
       headers: { 'Content-Type': 'application/json' },
@@ -35,9 +36,13 @@ export function stubFetch(table: Record<string, Answer>) {
   return fn
 }
 
-export function renderApp(path: string, table: Record<string, Answer> = exampleFiles()) {
+export function renderApp(
+  path: string,
+  table: Record<string, Answer> = exampleFiles(),
+  options: Parameters<typeof userEvent.setup>[0] = {},
+) {
   window.history.replaceState(null, '', path)
   const fetchFn = stubFetch(table)
-  const user = userEvent.setup()
+  const user = userEvent.setup(options)
   return { ...render(<App />), user, fetchFn }
 }

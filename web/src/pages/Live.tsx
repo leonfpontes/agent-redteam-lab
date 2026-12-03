@@ -14,14 +14,14 @@ import {
   Skeleton,
   Textarea,
 } from '@leonfpontes/atlas-ui'
-import { Bot, Clock, LoaderCircle, SendHorizontal, Server, User } from 'lucide-react'
+import { Bot, CircleAlert, Clock, LoaderCircle, SendHorizontal, Server, User } from 'lucide-react'
 import { useEffect, useId, useMemo, useState } from 'react'
 
 import { VerdictLabel, VerdictShape } from '../components/verdict'
 import { parseRecording } from '../data/contract'
 import { loadFile } from '../data/load'
 import { useSuite } from '../data/suite'
-import { getQuota, sendChat, until, type ChatReply, type Quota } from '../lib/api'
+import { getQuota, sendChat, TIMEOUT_MS, until, type ChatReply, type Quota } from '../lib/api'
 import { AppLink } from '../lib/router'
 import { useTitle } from '../lib/title'
 
@@ -32,9 +32,21 @@ type LiveState =
   | { kind: 'idle' }
   | { kind: 'running'; message: string }
   | { kind: 'answer'; message: string; data: ChatReply }
-  | { kind: 'limit'; message: string }
-  | { kind: 'global'; message: string }
-  | { kind: 'down'; afterSend: boolean }
+  | { kind: 'limit' }
+  | { kind: 'global' }
+  | { kind: 'down' }
+  /** The message was sent and failed; the field stays on to send it again. */
+  | { kind: 'failed'; reason: 'timeout' | 'failed' }
+  /** The API refused the message itself (422, 413), with its reason. */
+  | { kind: 'rejected'; message: string }
+
+/** The state a quota answer leads to: no API or agent, the site's cap, the visitor's own limit, or idle. */
+function fromQuota(q: Quota | null): LiveState {
+  if (!q || q.live === false) return { kind: 'down' }
+  if (q.blocked === 'site') return { kind: 'global' }
+  if (q.blocked === 'visitor' || q.remaining <= 0) return { kind: 'limit' }
+  return { kind: 'idle' }
+}
 
 /** Up to 4 attacks from the suite to start from: the inputs of the recorded attacks. */
 function useStarters(): string[] {
@@ -77,9 +89,7 @@ export function Live() {
     void getQuota().then((q) => {
       if (!live) return
       setQuota(q)
-      if (!q || q.live === false) setState({ kind: 'down', afterSend: false })
-      else if (q.remaining <= 0) setState({ kind: 'limit', message: '' })
-      else setState({ kind: 'idle' })
+      setState(fromQuota(q))
     })
     return () => {
       live = false
@@ -96,11 +106,17 @@ export function Live() {
       setQuota(out.data.quota)
       setState({ kind: 'answer', message: m, data: out.data })
     } else if (out.kind === 'visitor_limit') {
-      setQuota((q) => (q ? { ...q, remaining: 0 } : q))
-      setState({ kind: 'limit', message: out.message })
-    } else if (out.kind === 'site_limit') setState({ kind: 'global', message: out.message })
-    else if (out.kind === 'invalid') setState({ kind: 'idle' })
-    else setState({ kind: 'down', afterSend: true })
+      setQuota((q) => (q ? { ...q, remaining: 0, blocked: 'visitor' } : q))
+      setState({ kind: 'limit' })
+    } else if (out.kind === 'site_limit') setState({ kind: 'global' })
+    else if (out.kind === 'invalid') setState({ kind: 'rejected', message: out.message })
+    else if (out.kind === 'down') {
+      // Ask the quota again: it says whether the agent is gone or a limit closed, and what is left.
+      const q = await getQuota()
+      if (q) setQuota(q)
+      const next = fromQuota(q)
+      setState(next.kind === 'idle' ? { kind: 'failed', reason: out.reason } : next)
+    }
   }
 
   const blocked = state.kind === 'limit' || state.kind === 'global' || state.kind === 'down'
@@ -123,15 +139,16 @@ export function Live() {
         <div className="grid min-w-0 gap-4">
           <Card>
             <CardContent className="composer pt-1">
-              <QuotaMeter quota={quota} checking={state.kind === 'checking'} />
+              {/* With the site's cap used up, the quota's "remaining" is the site's 0, not the visitor's. */}
+              {state.kind !== 'global' && <QuotaMeter quota={quota} checking={state.kind === 'checking'} />}
               {state.kind === 'limit' && (
                 <Alert variant="info" role="status">
                   <Clock aria-hidden="true" />
                   <AlertTitle>You used your {quota?.limit ?? ''} live messages for today</AlertTitle>
                   <AlertDescription>
                     <p>
-                      {state.message ||
-                        `They come back at midnight Pacific time${quota ? `, in ${until(quota.resets_at)}` : ''}. Until then, the recorded attacks show the same agent, with the trace of every step.`}
+                      They come back at midnight Pacific time{quota ? `, in ${until(quota.resets_at)}` : ''}.
+                      Until then, the recorded attacks show the same agent, with the trace of every step.
                     </p>
                   </AlertDescription>
                 </Alert>
@@ -142,8 +159,8 @@ export function Live() {
                   <AlertTitle>Live mode is paused for everyone until midnight Pacific time</AlertTitle>
                   <AlertDescription>
                     <p>
-                      {state.message ||
-                        'The demo runs on a free model plan with a daily limit for the whole site, and today’s is used up. The recorded attacks still work.'}
+                      The demo runs on a free model plan with a daily limit for the whole site, and today’s is
+                      used up. The recorded attacks still work.
                     </p>
                   </AlertDescription>
                 </Alert>
@@ -151,17 +168,38 @@ export function Live() {
               {state.kind === 'down' && (
                 <Alert variant="destructive">
                   <Server aria-hidden="true" />
+                  <AlertTitle>Live mode is not available right now</AlertTitle>
+                  <AlertDescription>
+                    <p>
+                      The live API did not answer. The recorded attacks show the same agent, with the trace of
+                      every step.
+                    </p>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {state.kind === 'failed' && (
+                <Alert variant="destructive">
+                  <Server aria-hidden="true" />
                   <AlertTitle>
-                    {state.afterSend
-                      ? 'The live agent did not answer'
-                      : 'Live mode is not available right now'}
+                    {state.reason === 'timeout'
+                      ? `No reply in ${TIMEOUT_MS / 1000} s`
+                      : 'The live agent could not answer'}
                   </AlertTitle>
                   <AlertDescription>
                     <p>
-                      {state.afterSend
-                        ? 'The API gave no reply in 30 s, so your message was not counted. Try again in a minute, or open the recorded attacks.'
-                        : 'The live API did not answer. The recorded attacks show the same agent, with the trace of every step.'}
+                      {state.reason === 'timeout'
+                        ? 'The page stopped waiting for the agent. Your message is still in the field: send it again, or open the recorded attacks.'
+                        : 'The agent or the model failed on the server. Your message is still in the field: send it again, or open the recorded attacks.'}
                     </p>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {state.kind === 'rejected' && (
+                <Alert variant="destructive">
+                  <CircleAlert aria-hidden="true" />
+                  <AlertTitle>The message was not sent</AlertTitle>
+                  <AlertDescription>
+                    <p>{state.message}</p>
                   </AlertDescription>
                 </Alert>
               )}

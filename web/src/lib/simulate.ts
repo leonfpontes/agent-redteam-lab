@@ -3,7 +3,8 @@
 //
 // Files: loading · missing (no latest.json, no index) · invalid (latest.json is not JSON) ·
 //        recording-error (the open recording answers 404) · partial (Gemini waits for the daily limit)
-// Live:  limit · global · down · running · answer · approval
+// Live:  limit · global · down (on load) · running · answer · approval · timeout · failed · rejected
+//        (after Send)
 export function simulated(): string | null {
   if (!import.meta.env.DEV) return null
   return new URLSearchParams(window.location.search).get('simulate')

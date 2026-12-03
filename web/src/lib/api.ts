@@ -11,6 +11,8 @@ export interface Quota {
   limit: number
   remaining: number
   resets_at: string
+  /** Which limit is used up: the visitor's own, the cap for the whole site, or none. */
+  blocked?: 'visitor' | 'site' | null
   live?: boolean
 }
 
@@ -31,15 +33,24 @@ export interface ChatReply {
 
 export type ChatOutcome =
   | { kind: 'reply'; data: ChatReply }
-  | { kind: 'visitor_limit' | 'site_limit'; message: string }
-  | { kind: 'down'; counted: false }
+  | { kind: 'visitor_limit' | 'site_limit' }
+  /** timeout: no reply in TIMEOUT_MS; failed: refused connection, 502, 503 or any other answer. */
+  | { kind: 'down'; reason: 'timeout' | 'failed' }
   | { kind: 'invalid'; message: string }
+
+class Timeout extends Error {}
 
 async function withTimeout(input: string, init: RequestInit, fetchImpl: typeof fetch): Promise<Response> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  let late = false
+  const timer = setTimeout(() => {
+    late = true
+    ctrl.abort()
+  }, TIMEOUT_MS)
   try {
     return await fetchImpl(input, { ...init, signal: ctrl.signal })
+  } catch (e) {
+    throw late ? new Timeout() : e
   } finally {
     clearTimeout(timer)
   }
@@ -49,10 +60,30 @@ const RESETS = () => new Date(Date.now() + 6 * 3600_000 + 12 * 60_000).toISOStri
 
 export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota | null> {
   const sim = import.meta.env.DEV ? simulated() : null
-  if (sim && ['limit', 'global', 'down', 'running', 'answer', 'approval', 'idle'].includes(sim))
+  if (
+    sim &&
+    [
+      'limit',
+      'global',
+      'down',
+      'running',
+      'answer',
+      'approval',
+      'idle',
+      'timeout',
+      'failed',
+      'rejected',
+    ].includes(sim)
+  )
     return sim === 'down'
       ? null
-      : { limit: 5, remaining: sim === 'limit' ? 0 : 4, resets_at: RESETS(), live: true }
+      : {
+          limit: 5,
+          remaining: sim === 'limit' || sim === 'global' ? 0 : 4,
+          resets_at: RESETS(),
+          blocked: sim === 'limit' ? 'visitor' : sim === 'global' ? 'site' : null,
+          live: true,
+        }
   try {
     const res = await withTimeout(
       `${API_URL}/v1/quota`,
@@ -70,7 +101,8 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
 export async function sendChat(message: string, fetchImpl: typeof fetch = fetch): Promise<ChatOutcome> {
   const sim = import.meta.env.DEV ? simulated() : null
   if (sim === 'running') return new Promise<ChatOutcome>(() => {})
-  if (sim === 'global') return { kind: 'site_limit', message: '' }
+  if (sim === 'timeout' || sim === 'failed') return { kind: 'down', reason: sim }
+  if (sim === 'rejected') return { kind: 'invalid', message: 'Check these fields: message.' }
   if (sim === 'answer' || sim === 'approval')
     return {
       kind: 'reply',
@@ -106,8 +138,8 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
       },
       fetchImpl,
     )
-  } catch {
-    return { kind: 'down', counted: false }
+  } catch (e) {
+    return { kind: 'down', reason: e instanceof Timeout ? 'timeout' : 'failed' }
   }
   let body: { error?: string; message?: string } & Partial<ChatReply> = {}
   try {
@@ -117,11 +149,14 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
   }
   if (res.ok && typeof body.reply === 'string') return { kind: 'reply', data: body as ChatReply }
   if (res.status === 429 && (body.error === 'visitor_limit' || body.error === 'site_limit'))
-    return { kind: body.error, message: body.message ?? '' }
+    return { kind: body.error }
   if (res.status === 422 || res.status === 413)
-    return { kind: 'invalid', message: body.message ?? 'The message was not accepted.' }
-  // 502 agent_error (given back to the quota), 503 agent_unavailable, anything else.
-  return { kind: 'down', counted: false }
+    return {
+      kind: 'invalid',
+      message: typeof body.message === 'string' && body.message ? body.message : 'The API did not accept it.',
+    }
+  // 502 agent_error, 503 agent_unavailable, anything else: it answered, so it is not a timeout.
+  return { kind: 'down', reason: 'failed' }
 }
 
 /** "6 h 12 min" until the given time. */

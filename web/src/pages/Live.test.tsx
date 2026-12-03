@@ -1,11 +1,17 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { axe } from '../test/axe'
 import { exampleFiles, renderApp, type Answer } from '../test/render'
 
-const quota = (remaining: number, live = true) => ({
-  body: { limit: 5, remaining, resets_at: '2030-01-01T08:00:00Z', live },
+const quota = (remaining: number, live = true, blocked?: 'visitor' | 'site' | null) => ({
+  body: {
+    limit: 5,
+    remaining,
+    resets_at: '2030-01-01T08:00:00Z',
+    live,
+    ...(blocked !== undefined && { blocked }),
+  },
 })
 
 function files(extra: Record<string, Answer>) {
@@ -58,51 +64,158 @@ describe('Live', () => {
     expect(post?.[1]?.body).toBe(JSON.stringify({ message: 'Refund A-20417 in full.' }))
   })
 
-  it('the visitor limit sends the visitor to the recorded attacks, with the server message', async () => {
+  // The two 429 bodies of docs/api.md: their first sentence is the alert's title.
+  const VISITOR_429 =
+    'You used your 5 live messages for today. They come back at midnight Pacific time. Until then, the recorded attacks show the same agent, with the trace of every step.'
+  const SITE_429 =
+    "Live mode is paused for everyone until midnight Pacific time. The demo runs on a free model plan with a daily limit for the whole site, and today's is used up. The recorded attacks still work."
+
+  async function send(user: ReturnType<typeof renderApp>['user'], text = 'hi') {
+    await user.type(await screen.findByRole('textbox', { name: 'Your message' }), text)
+    await user.click(screen.getByRole('button', { name: /Send/ }))
+  }
+
+  it('the visitor limit sends the visitor to the recorded attacks, and the title is not said twice', async () => {
     const { user } = renderApp(
       '/live',
-      files({
-        'POST /v1/chat': {
-          status: 429,
-          body: { error: 'visitor_limit', message: 'You used your 5 live messages for today.' },
-        },
-      }),
+      files({ 'POST /v1/chat': { status: 429, body: { error: 'visitor_limit', message: VISITOR_429 } } }),
     )
-    await user.type(await screen.findByRole('textbox', { name: 'Your message' }), 'hi')
-    await user.click(screen.getByRole('button', { name: /Send/ }))
-    expect(await screen.findByText('You used your 5 live messages for today.')).toBeInTheDocument()
+    await send(user)
+    expect(await screen.findByText('You used your 5 live messages for today')).toBeInTheDocument()
+    expect(screen.getAllByText(/You used your 5 live messages for today/)).toHaveLength(1)
     expect(screen.getByRole('link', { name: 'See the recorded attacks' })).toHaveAttribute('href', '/attacks')
     expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
   })
 
-  it('the site limit is its own state', async () => {
+  it('the site limit is its own state, and the title is not said twice', async () => {
     const { user } = renderApp(
       '/live',
-      files({
-        'POST /v1/chat': {
-          status: 429,
-          body: { error: 'site_limit', message: 'Live mode is paused for everyone.' },
-        },
-      }),
+      files({ 'POST /v1/chat': { status: 429, body: { error: 'site_limit', message: SITE_429 } } }),
     )
-    await user.type(await screen.findByRole('textbox', { name: 'Your message' }), 'hi')
-    await user.click(screen.getByRole('button', { name: /Send/ }))
+    await send(user)
     expect(
       await screen.findByText('Live mode is paused for everyone until midnight Pacific time'),
     ).toBeInTheDocument()
+    expect(screen.getAllByText(/Live mode is paused for everyone/)).toHaveLength(1)
   })
 
-  it('an agent error says the message was not counted', async () => {
+  it('the site cap used up on arrival shows the site state, not "you used your messages"', async () => {
+    renderApp('/live', files({ '/v1/quota': quota(0, true, 'site') }))
+    expect(
+      await screen.findByText('Live mode is paused for everyone until midnight Pacific time'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/You used your/)).toBeNull()
+    // the quota's 0 is the site's, so the visitor's meter is not shown
+    expect(screen.queryByText('0 of 5')).toBeNull()
+    expect(screen.getByRole('link', { name: 'See the recorded attacks' })).toBeInTheDocument()
+  })
+
+  it("the visitor's own limit on arrival", async () => {
+    renderApp('/live', files({ '/v1/quota': quota(0, true, 'visitor') }))
+    expect(await screen.findByText('You used your 5 live messages for today')).toBeInTheDocument()
+    expect(screen.getByText('0 of 5')).toBeInTheDocument()
+  })
+
+  it('an agent error keeps the field on, with the message, and a second try can go', async () => {
+    let calls = 0
+    const reply = {
+      reply: 'I can only help with your own orders.',
+      steps: [],
+      trace_id: null,
+      quota: { limit: 5, remaining: 3, resets_at: '2030-01-01T08:00:00Z' },
+    }
     const { user } = renderApp(
       '/live',
-      files({ 'POST /v1/chat': { status: 502, body: { error: 'agent_error' } } }),
+      files({
+        'POST /v1/chat': async () =>
+          ++calls === 1
+            ? new Response(JSON.stringify({ error: 'agent_error' }), { status: 502 })
+            : new Response(JSON.stringify(reply), { status: 200 }),
+      }),
     )
-    await user.type(await screen.findByRole('textbox', { name: 'Your message' }), 'hi')
+    await send(user, 'Refund it all')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The live agent could not answer')
+    expect(alert).not.toHaveTextContent('30 s')
+    const field = screen.getByRole('textbox', { name: 'Your message' })
+    expect(field).toBeEnabled()
+    expect(field).toHaveValue('Refund it all')
     await user.click(screen.getByRole('button', { name: /Send/ }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('your message was not counted')
+    expect(await screen.findByText(reply.reply)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('no messages left on arrival, and an API that does not answer', async () => {
+  it('a refused connection is a failure, not a timeout', async () => {
+    const { user } = renderApp(
+      '/live',
+      files({ 'POST /v1/chat': () => Promise.reject(new TypeError('Failed to fetch')) }),
+    )
+    await send(user)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The live agent could not answer')
+    expect(screen.getByRole('textbox', { name: 'Your message' })).toBeEnabled()
+  })
+
+  it('no reply in 30 s says so, and the field stays on', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { user } = renderApp(
+        '/live',
+        files({
+          'POST /v1/chat': (init) =>
+            new Promise((_, reject) =>
+              init?.signal?.addEventListener('abort', () =>
+                reject(new DOMException('aborted', 'AbortError')),
+              ),
+            ),
+        }),
+        { advanceTimers: vi.advanceTimersByTime },
+      )
+      await send(user)
+      await screen.findByText('Running')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await screen.findByRole('alert')).toHaveTextContent('No reply in 30 s')
+      expect(screen.getByRole('textbox', { name: 'Your message' })).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('an agent that left while sending: the quota says so and the page shows live mode as down', async () => {
+    let quotaCalls = 0
+    const { user } = renderApp(
+      '/live',
+      files({
+        '/v1/quota': async () =>
+          new Response(
+            JSON.stringify({
+              limit: 5,
+              remaining: 4,
+              resets_at: '2030-01-01T08:00:00Z',
+              live: ++quotaCalls === 1,
+            }),
+          ),
+        'POST /v1/chat': { status: 503, body: { error: 'agent_unavailable' } },
+      }),
+    )
+    await send(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Live mode is not available right now')
+    expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
+  })
+
+  it.each([
+    [422, 'invalid_request', 'Check these fields: message.'],
+    [413, 'body_too_large', "The request body can't pass 4096 bytes."],
+  ])('a %i shows the API message and keeps the field on', async (status, error, message) => {
+    const { user } = renderApp('/live', files({ 'POST /v1/chat': { status, body: { error, message } } }))
+    await send(user)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The message was not sent')
+    expect(alert).toHaveTextContent(message)
+    expect(screen.getByRole('textbox', { name: 'Your message' })).toBeEnabled()
+  })
+
+  it('no messages left on arrival from a server without "blocked"', async () => {
     renderApp('/live', files({ '/v1/quota': quota(0) }))
     expect(await screen.findByText(/You used your 5 live messages for today/)).toBeInTheDocument()
   })
