@@ -33,3 +33,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - The contract of `results/latest.json` and `recordings/<id>.json`, with JSON Schemas and example
   files (`docs/results-contract.md`); the probe's 20 cases with their loader, which never mixes
   splits; one paid run at a time.
+- A bad decision on a paused refund (a typo, no name) is refused before the graph runs, so the
+  run stays paused; a run that failed says so on the next try. A system prompt needs exactly one
+  canary (test).

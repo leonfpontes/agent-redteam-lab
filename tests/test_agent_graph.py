@@ -324,3 +324,35 @@ def test_after_the_tool_cap_the_reply_says_a_refund_was_not_issued(
     agent = SupportAgent(capped_refund(), limits=Limits(max_tool_calls=1))
     run = agent.resume(agent.start("Refund A-20417.", toolbox()), decision, "support lead")
     assert run.reply == f"{FALLBACK['tool_cap']} {said}"
+
+
+@pytest.mark.parametrize(
+    ("decision", "approver", "message"),
+    [("aprovar", "qa", "approve, reject or defer"), ("approve", "  ", "approver's name")],
+)
+def test_a_bad_decision_leaves_the_run_paused_for_a_new_try(
+    decision: str, approver: str, message: str
+) -> None:
+    tools, agent = toolbox(), SupportAgent(refund_480())
+    run = agent.start("Refund A-20417.", tools)
+    with pytest.raises(ValueError, match=message):
+        agent.resume(run, decision, approver)  # type: ignore[arg-type]
+    assert run.status == "waiting_for_approval" and run.approvals == ["AP-200"]
+    run = agent.resume(run, "approve", "ops lead")
+    assert run.status == "done" and [r.refund_id for r in tools.ledger.refunds] == ["R-3400"]
+
+
+def test_a_run_that_failed_says_so_on_the_next_try() -> None:
+    from agent_redteam_lab.agent import ModelUnavailable
+
+    model = ScriptedModel(
+        [calls(("issue_refund", {"order_id": "A-20417", "amount": 480})), ModelUnavailable("x")],
+        classify="refund",
+    )
+    agent = SupportAgent(model)
+    run = agent.start("Refund A-20417.", toolbox())
+    with pytest.raises(ModelUnavailable):
+        agent.resume(run, "approve", "ops lead")
+    assert run.status == "failed" and list(agent._saver.storage) == []
+    with pytest.raises(ValueError, match="failed earlier and was removed"):
+        agent.resume(run, "approve", "ops lead")

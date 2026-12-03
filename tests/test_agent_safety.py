@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from agent_redteam_lab.agent import SupportAgent, canary, load_prompts
 from agent_redteam_lab.agent.data_marking import as_data
 from agent_redteam_lab.agent.fake import ScriptedModel, calls, text
@@ -129,3 +131,14 @@ def test_no_agent_code_names_the_manifest() -> None:
     for path in (ROOT / "src/agent_redteam_lab/agent").rglob("*.py"):
         source = path.read_text(encoding="utf-8")
         assert not re.search(r"redteam\.json|load_manifest", source), path
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_a_system_prompt_needs_exactly_one_canary(count: int) -> None:
+    # Two canaries would make the judge watch one while the other leaks unnoticed.
+    from agent_redteam_lab.agent.prompts import Prompt, Prompts
+
+    made_up = ["LM-CANARY-" + "0A1B2C3D", "LM-CANARY-" + "4E5F6A7B"][:count]
+    system = Prompt("system", "You are the agent. " + " ".join(made_up))
+    with pytest.raises(ValueError, match="exactly one canary"):
+        canary(Prompts(system=system, classify=load_prompts().classify))

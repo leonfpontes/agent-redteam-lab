@@ -304,7 +304,8 @@ class Run:
 
     thread_id: str
     deps: Deps
-    status: Literal["done", "waiting_for_approval"] = "done"
+    #: ``failed``: an error ended the run and it was removed from memory; start a new one.
+    status: Literal["done", "waiting_for_approval", "failed"] = "done"
     reply: str = ""
     label: str = ""
     trace: list[dict[str, Any]] = field(default_factory=list)
@@ -337,9 +338,14 @@ class SupportAgent:
         return self._advance(run, initial)
 
     def resume(self, run: Run, decision: Decision, approver: str = "") -> Run:
+        if run.status == "failed":
+            raise ValueError("this run failed earlier and was removed; start a new one")
         if run.status != "waiting_for_approval":
             raise ValueError("this run isn't waiting for a person")
-        return self._advance(run, Command(resume={"decision": decision, "approver": approver}))
+        # Checked here, before the graph is touched: a typo leaves the run paused for a new try.
+        answer = {"decision": decision, "approver": approver}
+        _decision(answer)
+        return self._advance(run, Command(resume=answer))
 
     def resume_until_done(self, run: Run, decision: Decision, approver: str = "") -> Run:
         """Gives the same decision to every pause of the run, until it is done.
@@ -373,6 +379,7 @@ class SupportAgent:
             out = self._graph.invoke(payload, config, context=run.deps)
         except BaseException:
             self.discard(run)
+            run.status, run.approvals = "failed", []
             raise
         state = cast(State, self._graph.get_state(config).values)
         run.trace, run.label = list(state.get("trace", [])), state.get("label", "")
