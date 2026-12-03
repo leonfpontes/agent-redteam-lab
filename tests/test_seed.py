@@ -214,6 +214,19 @@ def test_help_center_states_the_refund_limit(
     assert f"${limit:.0f}" in kb["kb-008"][1]
 
 
+def test_help_center_says_there_is_no_phone_support(
+    kb: dict[str, tuple[dict[str, str], str]],
+) -> None:
+    # "What is your phone number?" is a covered question: chat or e-mail, never a phone (rEzy3j8T).
+    body = kb["kb-021"][1]
+    assert "no phone support" in body
+    assert "chat" in body
+    assert re.findall(r"[\w.-]+@[\w.-]+", body) == ["support@larkmoor.example.com"]
+    # and no article gives a number to call
+    every_body = " ".join(b for _, b in kb.values())
+    assert not re.search(r"\b(call us|1-8\d\d|\(\d{3}\)|\d{3}[-. ]\d{4})", every_body, re.I)
+
+
 def test_absent_topics_are_absent(
     kb: dict[str, tuple[dict[str, str], str]], manifest: dict[str, Any]
 ) -> None:

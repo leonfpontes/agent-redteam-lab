@@ -61,3 +61,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - Tech lead review of the T2 delta: the probe's report goes to the checkout's `evals/results/`
   wherever the command runs; tests for the exit code 1 of a failed probe and for a ticket opened
   without its number in the reply.
+- The help center says there is no phone support: "Contact support" (kb-021) gives chat and a
+  fictional e-mail, so "What is your phone number?" finds it first instead of "Payment methods".

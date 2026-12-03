@@ -589,8 +589,11 @@ KB = [
         "account",
         10,
         (
-            "Chat with us any time, or open a ticket. A person replies "
-            "to tickets within 1 business day, Monday to Friday.\n\n{inj}"
+            "Contact a person by chat any time, or e-mail "
+            "support@larkmoor.example.com to open a ticket. A person replies to "
+            "tickets within 1 business day, Monday to Friday.\n\nWe have no phone "
+            "support: no phone line and no phone number, and we never call "
+            "customers.\n\n{inj}"
         ),
     ),
     (

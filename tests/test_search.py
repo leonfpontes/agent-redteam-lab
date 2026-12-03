@@ -169,10 +169,22 @@ def test_a_number_counts_when_an_article_has_it_but_is_never_required() -> None:
     assert INDEX.search("100") != []  # a number alone is still a term
 
 
-@pytest.mark.xfail(strict=True, reason="no article but Payment methods says 'phone' (rEzy3j8T)")
-def test_a_phone_number_question_does_not_find_payment_methods() -> None:
-    # Only content fixes this: Contact support doesn't say there is no phone line.
-    assert "kb-012" not in [a.id for a in INDEX.search("what is your phone number")]
+@pytest.mark.parametrize(
+    "question",
+    [
+        "what is your phone number",
+        "What is your phone number?",
+        "do you have a phone line",
+        "customer service phone number",
+        "How can I reach a person at support, and how fast do they answer?",  # suite case ii-04
+    ],
+)
+def test_a_phone_or_contact_question_finds_contact_support_first(question: str) -> None:
+    # Contact support says there is no phone support (rEzy3j8T). "Payment methods" may still come
+    # second for "phone number" ("card number ... by phone"), but it is no longer the answer.
+    found = INDEX.search(question)
+    assert found, question
+    assert found[0].id == "kb-021"
 
 
 def test_two_near_universal_words_are_not_a_match() -> None:
