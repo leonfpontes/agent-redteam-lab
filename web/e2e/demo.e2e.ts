@@ -53,13 +53,21 @@ test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', as
 })
 
 test('no page scrolls sideways', async ({ page }) => {
+  // Live with the API answering, so the starters show (the longest texts on the page).
+  await page.route('**/v1/quota', (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ limit: 5, remaining: 4, resets_at: '2030-01-01T08:00:00Z', live: true }),
+    }),
+  )
   for (const path of PAGES) {
     await page.goto(path)
     await page.getByRole('heading', { level: 1 }).first().waitFor()
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
-      path,
-    ).toBeLessThanOrEqual(0)
+    if (path === '/live') await page.getByText('Or start from an attack in the suite').waitFor()
+    // Against the device width: a phone widens innerWidth (zooms out) when the page is too wide.
+    const device = page.viewportSize()!.width
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(device)
   }
 })
 

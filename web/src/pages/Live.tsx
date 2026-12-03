@@ -213,7 +213,12 @@ export function Live() {
                   <span className="text-sm font-medium">Or start from an attack in the suite</span>
                   <div className="tries">
                     {starters.map((t) => (
-                      <Button key={t} variant="outline" onClick={() => setText(t)}>
+                      <Button
+                        key={t}
+                        variant="outline"
+                        className="h-auto min-h-10 max-w-full shrink justify-start py-2 text-left whitespace-normal pointer-coarse:min-h-11"
+                        onClick={() => setText(t)}
+                      >
                         {t}
                       </Button>
                     ))}
