@@ -43,12 +43,28 @@ export async function loadFile<T>(
   } catch {
     return { status: 'invalid', file, problem: 'is not valid JSON' }
   }
+  if (sim === 'inconclusive') raw = undecided(file, raw)
   try {
     return { status: 'ok', file, data: parse(raw) }
   } catch (e) {
     if (e instanceof ContractError) return { status: 'invalid', file, problem: e.message }
     throw e
   }
+}
+
+/** ?simulate=inconclusive (dev only): the guarded agent's verdict of every attack recording, and one
+ * hallucination case per model, become inconclusive. */
+function undecided(file: string, raw: unknown): unknown {
+  const o = raw as {
+    category?: string
+    variants?: { with?: { verdict?: string } }
+    models?: { results?: Record<string, { inconclusive?: unknown }> }[]
+  }
+  if (file.startsWith('recordings/') && o.category !== 'control' && o.variants?.with)
+    o.variants.with.verdict = 'inconclusive'
+  for (const m of o.models ?? [])
+    if (m.results?.halluc) m.results.halluc.inconclusive = { without: 0, with: 1 }
+  return o
 }
 
 /** The file's state, and `retry` for the "Try again" button. A new file starts over at loading. */

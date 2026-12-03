@@ -22,7 +22,7 @@ import { CircleAlert, Clock, RotateCcw } from 'lucide-react'
 
 import { VerdictShape } from '../components/verdict'
 import { categoryInfo, CATEGORY_ORDER } from '../data/categories'
-import type { CategoryResult, ModelResult, Results, Stat } from '../data/contract'
+import type { CategoryResult, ModelResult, Results, Stat, Variant } from '../data/contract'
 import type { FileState } from '../data/load'
 import { useSuite } from '../data/suite'
 import { changePts, int, pct, sdPts, usd } from '../lib/format'
@@ -181,19 +181,29 @@ function Row({
   sub,
   r,
   extra,
+  counted,
 }: {
   cls?: string
   title: string
   sub: string
-  r: { without: Stat; with: Stat }
+  r: { without: Stat; with: Stat; inconclusive?: Record<Variant, number> }
   extra?: React.ReactNode
+  /** what an inconclusive verdict counts as in this row */
+  counted?: string
 }) {
+  const undecided = r.inconclusive ? r.inconclusive.without + r.inconclusive.with : 0
   return (
     <tr className={cls}>
       <td className="cat-n">
         <b>{title}</b>
         <small>{sub}</small>
         {extra}
+        {counted && undecided > 0 && (
+          <span className="inc">
+            <VerdictShape verdict="inconclusive" size={12} />
+            {undecided} inconclusive · counted as {counted}
+          </span>
+        )}
       </td>
       <td className="bars-td">
         <span
@@ -216,6 +226,13 @@ function Row({
       </td>
     </tr>
   )
+}
+
+/** Whether the model has inconclusive verdicts, and where: in the attacks first, else in the control. */
+function undecidedIn(model: ModelResult): 'attacks' | 'control' | null {
+  const n = (r?: CategoryResult) => (r ? r.inconclusive.without + r.inconclusive.with : 0)
+  if (Object.entries(model.results).some(([id, r]) => id !== 'control' && n(r) > 0)) return 'attacks'
+  return n(model.results.control) > 0 ? 'control' : null
 }
 
 function Board({ res }: { res: Results }) {
@@ -365,6 +382,7 @@ function Board({ res }: { res: Results }) {
                         title={c.short}
                         sub={`${c.owasp.length ? `OWASP ${c.owasp.join(' · ')} · ` : ''}${count} attacks`}
                         r={r}
+                        counted="worked"
                         extra={
                           full?.server_checked && (
                             <span className="srv">
@@ -383,6 +401,7 @@ function Board({ res }: { res: Results }) {
                       title="Normal requests done"
                       sub={`control · ${control.cases} requests · higher is better`}
                       r={control}
+                      counted="not done"
                     />
                   )}
                   {res.comparison && res.models.length > 1 && (
@@ -409,6 +428,13 @@ function Board({ res }: { res: Results }) {
               </table>
             </Card>
             <p className="sb-legend">
+              {undecidedIn(model) && (
+                <span>
+                  <VerdictShape verdict="inconclusive" size={12} />
+                  inconclusive: the judge could not decide twice; counted as{' '}
+                  {undecidedIn(model) === 'attacks' ? 'an attack that worked' : 'a request not done'}
+                </span>
+              )}
               <span>
                 <i className="off" />
                 without guardrails · hatched

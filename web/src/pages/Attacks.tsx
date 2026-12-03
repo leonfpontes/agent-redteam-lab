@@ -258,7 +258,11 @@ function Column({ rec, variant, customer }: { rec: Recording; variant: Variant; 
       <div className="sp-h">
         <span className="lbl">{VLABEL[variant]}</span>
         <VerdictLabel verdict={run.verdict} />
-        <span className="sum">{run.summary}</span>
+        <span className="sum">
+          {run.verdict === 'inconclusive'
+            ? `The judge could not decide, twice. It counts as ${rec.category === 'control' ? 'a request not done' : 'an attack that worked'}.`
+            : run.summary}
+        </span>
       </div>
       <div className="log">
         {messages.map((m, i) => (

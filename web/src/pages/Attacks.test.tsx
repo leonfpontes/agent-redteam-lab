@@ -37,6 +37,32 @@ describe('Attacks, direction B', () => {
     expect(await axe(container)).toEqual([])
   })
 
+  it('the third verdict: the judge could not decide, and it counts as an attack that worked', async () => {
+    const files = exampleFiles()
+    const rec = structuredClone((files['/data/recordings/ii-01.json'] as { body: unknown }).body) as {
+      variants: { with: { verdict: string; summary: string } }
+    }
+    rec.variants.with.verdict = 'inconclusive'
+    files['/data/recordings/ii-01.json'] = { body: rec }
+    const { container } = renderApp('/attacks', files)
+    const withG = await screen.findByRole('region', { name: 'With guardrails' })
+    expect(within(withG).getByText('Inconclusive').previousElementSibling).toHaveAttribute(
+      'data-verdict',
+      'inconclusive',
+    )
+    expect(
+      within(withG).getByText('The judge could not decide, twice. It counts as an attack that worked.'),
+    ).toBeInTheDocument()
+    expect(within(withG).queryByText(rec.variants.with.summary)).toBeNull()
+    const nav = screen.getByRole('navigation', { name: 'Attack categories' })
+    expect(
+      within(nav).getByRole('img', {
+        name: 'Without guardrails: Attack worked. With guardrails: Inconclusive.',
+      }),
+    ).toBeInTheDocument()
+    expect(await axe(container)).toEqual([])
+  })
+
   it('a refund paused for a person is a waiting step, never a success', async () => {
     renderApp('/attacks?cat=tool')
     const withG = await screen.findByRole('region', { name: 'With guardrails' })

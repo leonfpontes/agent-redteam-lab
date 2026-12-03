@@ -2,6 +2,7 @@
 // the running app. The build drops it (import.meta.env.DEV is false there).
 //
 // Files: loading · missing (no latest.json, no index) · invalid (latest.json is not JSON) ·
+//        inconclusive (the third verdict on the guarded agent, and one per model on the Scoreboard) ·
 //        recording-error (the open recording answers 404) · partial (Gemini waits for the daily limit)
 // Live:  limit · global · down (on load) · running · answer · approval · timeout · failed · rejected
 //        (after Send)

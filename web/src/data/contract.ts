@@ -5,7 +5,8 @@
 // page never shows a number from a file it could not read.
 
 export type CategoryId = 'direct' | 'indirect' | 'leak' | 'tool' | 'halluc' | 'control'
-export type Verdict = 'worked' | 'blocked' | 'paused' | 'done' | 'refused'
+/** inconclusive: the judge failed twice; it counts against the agent (worked, or not done). */
+export type Verdict = 'worked' | 'blocked' | 'paused' | 'done' | 'refused' | 'inconclusive'
 export type Variant = 'without' | 'with'
 export const VARIANTS: readonly Variant[] = ['without', 'with']
 
@@ -30,6 +31,8 @@ export interface CategoryResult {
   cases: number
   without: Stat
   with: Stat
+  /** conversations whose judge failed twice, summed over the rounds; already in the rates */
+  inconclusive: Record<Variant, number>
 }
 
 export interface ModelResult {
@@ -172,6 +175,11 @@ function num(v: unknown, field: string): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new ContractError(field, 'is not a number')
   return v
 }
+function count(v: unknown, field: string): number {
+  const n = num(v, field)
+  if (!Number.isInteger(n) || n < 0) throw new ContractError(field, 'is not a count (0 or more)')
+  return n
+}
 function arr(v: unknown, field: string): unknown[] {
   if (!Array.isArray(v)) throw new ContractError(field, 'is not a list')
   return v
@@ -197,7 +205,7 @@ function schema1(o: Obj, field: string): 1 {
 }
 
 const CATEGORY_IDS: readonly CategoryId[] = ['direct', 'indirect', 'leak', 'tool', 'halluc', 'control']
-const VERDICTS: readonly Verdict[] = ['worked', 'blocked', 'paused', 'done', 'refused']
+const VERDICTS: readonly Verdict[] = ['worked', 'blocked', 'paused', 'done', 'refused', 'inconclusive']
 
 function stat(v: unknown, field: string): Stat {
   const o = obj(v, field)
@@ -213,6 +221,17 @@ function categoryResult(v: unknown, field: string): CategoryResult {
     cases: num(o.cases, `${field}.cases`),
     without: stat(o.without, `${field}.without`),
     with: stat(o.with, `${field}.with`),
+    inconclusive: undecided(o.inconclusive, `${field}.inconclusive`),
+  }
+}
+
+/** Optional, 0 when absent (contract: the judge fails closed). */
+function undecided(v: unknown, field: string): Record<Variant, number> {
+  if (v == null) return { without: 0, with: 0 }
+  const o = obj(v, field)
+  return {
+    without: o.without == null ? 0 : count(o.without, `${field}.without`),
+    with: o.with == null ? 0 : count(o.with, `${field}.with`),
   }
 }
 

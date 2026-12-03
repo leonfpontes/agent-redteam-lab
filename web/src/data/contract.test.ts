@@ -28,6 +28,21 @@ describe('the contract', () => {
     )
   })
 
+  it('reads the third verdict, and inconclusive counts that are 0 when absent', () => {
+    const rec = structuredClone(recordings['ii-01']) as { variants: { with: { verdict: string } } }
+    rec.variants.with.verdict = 'inconclusive'
+    expect(parseRecording(rec).variants.with.verdict).toBe('inconclusive')
+    const r = structuredClone(results) as unknown as {
+      models: { results: Record<string, { inconclusive?: unknown }> }[]
+    }
+    r.models[0]!.results.halluc!.inconclusive = { with: 1 }
+    const parsed = parseResults(r)
+    expect(parsed.models[0]!.results.halluc!.inconclusive).toEqual({ without: 0, with: 1 })
+    expect(parsed.models[0]!.results.direct!.inconclusive).toEqual({ without: 0, with: 0 })
+    r.models[0]!.results.halluc!.inconclusive = { with: -1 }
+    expect(() => parseResults(r)).toThrow(/results\.halluc\.inconclusive\.with/)
+  })
+
   it('refuses an unknown verdict and a Langfuse link that is not https', () => {
     const rec = structuredClone(recordings['ii-01']) as {
       variants: { with: { verdict: string; langfuse_url: string } }

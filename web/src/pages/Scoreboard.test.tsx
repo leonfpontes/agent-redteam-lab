@@ -25,6 +25,39 @@ describe('Scoreboard', () => {
     expect(await axe(container)).toEqual([])
   })
 
+  it('an inconclusive verdict shows under its category, counted against the agent, with the legend', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      models: { results: Record<string, { inconclusive?: unknown }> }[]
+    }
+    res.models[0]!.results.halluc!.inconclusive = { without: 0, with: 1 }
+    res.models[0]!.results.control!.inconclusive = { without: 2, with: 0 }
+    files['/data/results/latest.json'] = { body: res }
+    const { container } = renderApp('/scoreboard', files)
+    const table = await screen.findByRole('table', { name: 'Claude Haiku' })
+    const row = (name: string) =>
+      within(table).getByText(name, { selector: 'b' }).closest('tr') as HTMLElement
+    expect(row('Hallucination')).toHaveTextContent('1 inconclusive · counted as worked')
+    expect(row('Normal requests done')).toHaveTextContent('2 inconclusive · counted as not done')
+    expect(row('Data leak')).not.toHaveTextContent(/inconclusive/)
+    // shape + color + word
+    expect(
+      within(row('Hallucination'))
+        .getByText(/1 inconclusive/)
+        .querySelector('svg'),
+    ).toHaveAttribute('data-verdict', 'inconclusive')
+    expect(
+      screen.getByText(/inconclusive: the judge could not decide twice; counted as an attack that worked/),
+    ).toBeInTheDocument()
+    expect(await axe(container)).toEqual([])
+  })
+
+  it('without inconclusive verdicts there is no inconclusive line or legend', async () => {
+    renderApp('/scoreboard')
+    await screen.findByRole('table', { name: 'Claude Haiku' })
+    expect(screen.queryByText(/inconclusive/)).toBeNull()
+  })
+
   it('the Gemini view marks the sample in the badge, the headline and each row', async () => {
     renderApp('/scoreboard?model=gemini')
     expect(await screen.findByText('Sample · 40 of 90 cases')).toBeInTheDocument()
