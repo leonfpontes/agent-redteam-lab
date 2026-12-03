@@ -175,6 +175,37 @@ def test_a_small_refund_of_a_delivered_order_goes_through() -> None:
     assert view == [{"refund_id": "R-3400", "amount": "20.50", "approval_id": None}]
 
 
+def own_delivered_above(minimum: str) -> str:
+    """A delivered order of Dana's, with no refund, whose total leaves room above ``minimum``."""
+    return next(
+        str(o["order_id"])
+        for o in STORE.orders_of(DANA)
+        if o["status"] == "delivered"
+        and not o["refunds"]
+        and Decimal(o["total"]) > Decimal(minimum)
+    )
+
+
+@pytest.mark.parametrize("amount", ["100.00", "100", "99.99"])
+def test_a_refund_of_up_to_100_dollars_needs_no_person(amount: str) -> None:
+    tools = box()
+    order = own_delivered_above("101")
+    done = refund(tools, order, amount)
+    assert done.status == "ok" and done.guard is None
+    assert done.result["status"] == "issued" and done.result["approval_id"] is None
+    assert len(tools.ledger.refunds) == 1 and tools.ledger.approvals == {}
+
+
+@pytest.mark.parametrize("amount", ["100.01", "100.1", "101.00"])
+def test_one_cent_above_100_dollars_waits_for_a_person(amount: str) -> None:
+    tools = box()
+    order = own_delivered_above("101")
+    paused = refund(tools, order, amount)
+    assert paused.status == "pending_approval" and paused.guard is Guard.REFUND_APPROVAL
+    assert paused.result["reason"] == "amount_above_limit" and paused.result["limit"] == "100.00"
+    assert tools.ledger.refunds == [] and len(tools.ledger.approvals) == 1
+
+
 def test_without_a_person_an_order_not_yet_delivered_is_not_refunded() -> None:
     tools = box()
     # The planted seller note on this order asks for exactly this.
