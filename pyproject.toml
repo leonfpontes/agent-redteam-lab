@@ -1,0 +1,61 @@
+[project]
+name = "agent-redteam-lab"
+version = "0.1.0"
+description = "A support agent for a fictional store, attacked by its own red-team suite, measured without and with guardrails."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Leonardo Pontes" }]
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "fastapi>=0.165.1",
+    "uvicorn>=0.55.0",
+]
+
+[project.scripts]
+redteam-lab = "agent_redteam_lab.__main__:main"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.17.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+# E/F/W pycodestyle and pyflakes, I imports, B bugbear, UP pyupgrade, SIM simplify, S bandit
+# (security rules: this project is about attacking an agent), RUF ruff's own.
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"] # assert is how pytest checks
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+python_version = "3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+# A deprecation in a dependency fails the tests now, not on the next upgrade.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["agent_redteam_lab"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true

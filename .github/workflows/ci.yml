@@ -1,0 +1,30 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Format, lint, types, tests with coverage, audit and the container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: '0.13.12'
+          enable-cache: true
+      # No python-version here: uv reads .python-version, the same file the Dockerfile test checks.
+      - run: uv sync --locked
+      - name: No known vulnerabilities in the API's dependencies
+        run: uv audit --no-dev --preview-features audit-command
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - run: uv run mypy
+      # The coverage floor is in pyproject.toml ([tool.coverage.report] fail_under).
+      - run: uv run pytest --cov --cov-report=term-missing
+      - name: The image builds and answers /health
+        run: |
+          # docker build and GET /health from the container
+          ./scripts/docker-check.sh

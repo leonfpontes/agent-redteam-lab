@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+dist/
+build/
+.env*
+!.env.example
+.vercel
+CLAUDE.local.md
+.DS_Store
+# Local n8n data (the example workflow is exported to the repository as JSON).
+.n8n/

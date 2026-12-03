@@ -1,0 +1,56 @@
+# agent-redteam-lab
+
+A customer-support agent for a fictional online store, Larkmoor Supply. I attack my own agent with a
+red-team suite, measure how often the attacks work, add guardrails, and measure again.
+
+> **Status:** work in progress. Nothing is live yet. The store name and the project name are
+> provisional. All data is fictional.
+
+## Quickstart
+
+You need [uv](https://docs.astral.sh/uv/). It installs Python 3.14 for you.
+
+```bash
+make setup                 # uv sync --locked, and the gitleaks pre-commit hook
+make check                 # format, lint, types, tests with coverage (the same as CI)
+make serve PORT=8080       # the API on http://127.0.0.1:8080/health
+```
+
+Without `make`: `uv sync && uv run ruff check && uv run mypy && uv run pytest`.
+
+## What it will do
+
+- **The agent:** answers customers with 5 tools (help-center search, orders, customer data,
+  tickets and refunds). A refund above a limit always waits for a human.
+- **The attacks:** 60 attacks in 5 categories (direct injection, indirect injection, data leak,
+  tool abuse and hallucination), plus 30 normal requests to measure false positives.
+- **The comparison:** the same suite without and with guardrails, 3 rounds, with the cost of each.
+- **Traces:** every run is traced, and example traces are kept in the repository.
+
+## How it works
+
+```mermaid
+flowchart LR
+  user[Customer or attack] --> api[FastAPI] --> agent[LangGraph agent] --> tools[5 tools]
+  tools --> data[(Fictional store data)]
+  agent --> model[Gemini]
+  agent -.-> traces[Traces]
+  suite[Red-team suite] --> api
+```
+
+Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `make check` | format, lint, types and tests with coverage, as CI |
+| `make serve PORT=8787` | the API on your own port (a busy port is an error) |
+| `make docker-check` | builds the image and checks `/health` from the container |
+| `uv run pytest tests/test_api.py` | one test file |
+
+Rules for coding agents: [AGENTS.md](AGENTS.md). Decisions: [docs/adr/](docs/adr/).
+
+## License
+
+[MIT](LICENSE)
