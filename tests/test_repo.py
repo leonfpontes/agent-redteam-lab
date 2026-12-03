@@ -4,13 +4,17 @@ be public, and tests only read files that ship with it."""
 from __future__ import annotations
 
 import base64
+import bz2
 import hashlib
 import json
+import lzma
 import re
 import stat
+import struct
 import subprocess
 import tomllib
 import zlib
+from compression import zstd
 from pathlib import Path
 
 import pytest
@@ -33,28 +37,83 @@ def repo_files() -> list[str]:
     return [f for f in out.split("\0") if f and (ROOT / f).is_file()]
 
 
-def binary_text(data: bytes) -> str:
-    """The text a binary file carries: its raw bytes read as Latin-1, plus every zlib stream in
-    it inflated (a PDF's compressed pages and metadata, a PNG's compressed text chunks)."""
-    parts = [data.decode("latin-1")]
-    for start in range(len(data) - 1):
+INFLATE_LIMIT = 4_000_000  # bytes taken from one compressed stream: a zip bomb stops here
+
+
+def _inflate(kind: str, stream: bytes) -> bytes:
+    """One compressed stream, inflated up to the limit; b"" when it isn't one after all."""
+    try:
+        match kind:
+            case "zlib" | "deflate" | "gzip":
+                wbits = {"zlib": zlib.MAX_WBITS, "deflate": -zlib.MAX_WBITS, "gzip": 31}[kind]
+                return zlib.decompressobj(wbits).decompress(stream, INFLATE_LIMIT)
+            case "bzip2":
+                return bz2.BZ2Decompressor().decompress(stream, INFLATE_LIMIT)
+            case "xz":
+                return lzma.LZMADecompressor().decompress(stream, INFLATE_LIMIT)
+            case _:
+                return zstd.ZstdDecompressor().decompress(stream, INFLATE_LIMIT)
+    except zlib.error, OSError, EOFError, lzma.LZMAError, zstd.ZstdError:
+        return b""
+
+
+# Where a compressed stream starts, by its first bytes. A zip entry is handled on its own: its
+# deflated data comes after a header of variable length.
+STREAM_START = {
+    "gzip": re.compile(rb"\x1f\x8b\x08"),
+    "bzip2": re.compile(rb"BZh[1-9]1AY&SY"),
+    "xz": re.compile(rb"\xfd7zXZ\x00"),
+    "zstd": re.compile(rb"\x28\xb5\x2f\xfd"),
+}
+
+
+def compressed_streams(data: bytes) -> list[bytes]:
+    """Every compressed stream found anywhere in a binary file, inflated: zlib (a PDF's pages, a
+    PNG's text chunks), the deflated entries of a zip (so of a .docx, .xlsx or .pptx too), gzip,
+    bzip2, xz and zstd. Anywhere, not only at the start: one appended to an image counts too."""
+    found = [
+        _inflate("zlib", data[i:])
+        for i in range(len(data) - 1)
         # A zlib stream starts with 0x78 and a second byte that makes the pair a multiple of 31.
-        if data[start] != 0x78 or (data[start] << 8 | data[start + 1]) % 31:
-            continue
-        try:
-            inflated = zlib.decompressobj().decompress(data[start:], 4_000_000)
-        except zlib.error:
-            continue
-        if inflated:
-            parts.append(inflated.decode("latin-1"))
+        if data[i] == 0x78 and not (data[i] << 8 | data[i + 1]) % 31
+    ]
+    for m in re.finditer(rb"PK\x03\x04", data):
+        # A zip entry: 30 bytes of header, its name and extra field, then the data. Method 8 is
+        # raw deflate, with no zlib header; a stored entry (method 0) is plain bytes already.
+        header = data[m.start() : m.start() + 30]
+        if len(header) == 30 and struct.unpack_from("<H", header, 8)[0] == 8:
+            name_len, extra_len = struct.unpack_from("<HH", header, 26)
+            found.append(_inflate("deflate", data[m.start() + 30 + name_len + extra_len :]))
+    for kind, start in STREAM_START.items():
+        found += [_inflate(kind, data[m.start() :]) for m in start.finditer(data)]
+    return [stream for stream in found if stream]
+
+
+def binary_text(data: bytes, depth: int = 0) -> str:
+    """The text a binary file carries: its bytes read as Latin-1 and as UTF-16 (both byte orders,
+    from an even or an odd byte), plus the same for every compressed stream in it, and for the
+    streams inside those, a few levels down (a zip in a gzip)."""
+    parts = [data.decode("latin-1")]
+    parts += [
+        data[shift:].decode(encoding, errors="ignore")
+        for encoding in ("utf-16-le", "utf-16-be")
+        for shift in (0, 1)
+    ]
+    if depth < 3:
+        parts += [binary_text(stream, depth + 1) for stream in compressed_streams(data)]
     return "\n".join(parts)
 
 
 def text_of(path: str) -> str:
-    """What the guards scan: the file itself, or the text hidden in a binary file."""
+    """What the guards scan: the file itself, or the text hidden in a binary file. A file is
+    binary by its name, or by its bytes: one that isn't UTF-8, or has a NUL byte (UTF-16 text)."""
     if BINARY.search(path):
         return binary_text((ROOT / path).read_bytes())
-    return read(path)
+    try:
+        text = read(path)
+    except UnicodeDecodeError:
+        return binary_text((ROOT / path).read_bytes())
+    return binary_text((ROOT / path).read_bytes()) if "\0" in text else text
 
 
 def any_spelling(name: str) -> str:
@@ -108,6 +167,17 @@ ALLOWED_EMAIL = re.compile(
 )
 EMAIL = re.compile(r"[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.IGNORECASE)
 BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|sqlite|db|bin)$", re.IGNORECASE)
+SEALED_NAME = re.compile(
+    r"\.(pdf|zip|gz|tgz|bz2|xz|lz|lzma|zst|7z|rar|tar|jar|war|whl|egg|apk|cab"
+    r"|docx?|docm|dotx|xlsx?|xlsm|pptx?|pptm|od[tspg]|rtf|epub|pages|numbers|key)$",
+    re.IGNORECASE,
+)
+# The first bytes of the same files: PDF, zip (and every office document built on it), gzip, bzip2,
+# xz, 7-Zip, RAR, zstd, lzip, the old Office format and RTF. A tar is "ustar" at byte 257.
+SEALED_START = re.compile(
+    rb"%PDF-|PK\x03\x04|PK\x05\x06|PK\x07\x08|\x1f\x8b|BZh[1-9]|\xfd7zXZ\x00|7z\xbc\xaf\x27\x1c"
+    rb"|Rar!\x1a\x07|\x28\xb5\x2f\xfd|LZIP|\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1|\{\\rtf"
+)
 LOCKFILE = "uv.lock"
 # Text in the pixels of an image is out of reach of every scan (PO decision, 03/12): an image is
 # committed only after a person looked at it in QA, and it is listed here with the sha256 of the
@@ -285,10 +355,19 @@ def test_tests_read_only_files_inside_the_repository() -> None:
     assert [f for f in files if LOCAL_PATH.search(text_of(f))] == []
 
 
-def test_no_pdf_in_the_repository() -> None:
-    # A PDF's text can hide in fonts and encodings that no scan reads, so none is committed: review
-    # PDFs stay with the team, outside the repository.
-    assert [f for f in repo_files() if f.lower().endswith(".pdf")] == []
+def sealed(path: str) -> bool:
+    """A PDF, an archive or an office document, by its name or, when renamed, by its bytes."""
+    if SEALED_NAME.search(path):
+        return True
+    data = (ROOT / path).read_bytes()
+    return bool(SEALED_START.match(data)) or b"PK\x03\x04" in data or data[257:262] == b"ustar"
+
+
+def test_no_pdf_archive_or_office_document_is_committed() -> None:
+    # Their text hides where no scan reads all of it: a PDF's fonts and encodings, an archive's
+    # entries (encrypted, nested, in formats the scan doesn't know), an office document's author
+    # in docProps/core.xml (a .docx is a zip). None is committed: they stay with the team.
+    assert [f for f in repo_files() if sealed(f)] == []
 
 
 def test_every_image_was_looked_at_by_a_person() -> None:

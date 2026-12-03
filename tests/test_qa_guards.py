@@ -6,7 +6,13 @@ Probes are base64-encoded, like the names in test_repo.py, so this file passes t
 """
 
 import base64
+import bz2
+import gzip
+import io
+import lzma
+import zipfile
 import zlib
+from compression import zstd
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +189,128 @@ def test_binary_files_go_through_every_text_guard(
 def test_no_pdf_is_committed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(test_repo, "repo_files", lambda: ["README.md", "docs/Review.PDF"])
     with pytest.raises(AssertionError):
-        test_repo.test_no_pdf_in_the_repository()
+        test_repo.test_no_pdf_archive_or_office_document_is_committed()
+
+
+# -- retest of 03/12 (7aWve2xB): archives, office documents and UTF-16 text ----------------------
+
+SECRET_TEXT = " ".join(SECRETS)
+
+
+def zip_of(entries: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in entries.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def docx() -> bytes:
+    # A Word document is a zip; the author sits in docProps/core.xml, deflated.
+    core = f"<cp:coreProperties><dc:creator>{SECRET_TEXT}</dc:creator></cp:coreProperties>"
+    return zip_of({"[Content_Types].xml": "<Types/>", "docProps/core.xml": core})
+
+
+def png_with_international_text() -> bytes:
+    # iTXt with the compression flag on, as in the QA probe script.
+    data = b"Comment\x00\x01\x00\x00\x00" + zlib.compress(SECRET_TEXT.encode())
+    return b"\x89PNG\r\n\x1a\n" + len(data).to_bytes(4, "big") + b"iTXt" + data + b"\0\0\0\0"
+
+
+ARCHIVE_PROBES = {
+    "zip": ("docs/probe.zip", zip_of({"notes.txt": SECRET_TEXT * 3})),
+    "docx": ("docs/probe.docx", docx()),
+    "xlsx-renamed": ("docs/sheet.bin", zip_of({"docProps/core.xml": SECRET_TEXT})),
+    "gzip": ("docs/probe.txt.gz", gzip.compress(SECRET_TEXT.encode() * 3)),
+    "bzip2": ("docs/probe.bin", bz2.compress(SECRET_TEXT.encode())),
+    "xz": ("docs/probe.bin", lzma.compress(SECRET_TEXT.encode())),
+    "zstd": ("docs/probe.bin", zstd.compress(SECRET_TEXT.encode())),
+    "zip-in-gzip": ("docs/probe.bin", gzip.compress(docx())),
+    "zip-after-png": ("web/public/probe.png", b"\x89PNG\r\n\x1a\n pixels " + docx()),
+    "png-itxt": ("web/public/probe.png", png_with_international_text()),
+    "utf16-le": ("docs/probe.bin", SECRET_TEXT.encode("utf-16-le")),
+    "utf16-be": ("docs/probe.bin", SECRET_TEXT.encode("utf-16-be")),
+    "utf16-odd-byte": ("docs/probe.bin", b"\x89" + SECRET_TEXT.encode("utf-16-le")),
+    "utf16-in-gzip": ("docs/probe.bin", gzip.compress(SECRET_TEXT.encode("utf-16-be"))),
+    # UTF-16 text files: without a BOM they read as UTF-8 full of NUL bytes; with one, not at all.
+    "utf16-text": ("docs/notes.md", SECRET_TEXT.encode("utf-16-le")),
+    "utf16-text-bom": ("src/notes.py", SECRET_TEXT.encode("utf-16")),
+}
+
+
+@pytest.mark.parametrize(("name", "data"), list(ARCHIVE_PROBES.values()), ids=list(ARCHIVE_PROBES))
+@pytest.mark.parametrize("guard", GUARDS, ids=lambda g: g.__name__)
+def test_archives_and_utf16_text_go_through_every_text_guard(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, data: bytes, guard: Any
+) -> None:
+    (tmp_path / name).parent.mkdir(parents=True)
+    (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(test_repo, "ROOT", tmp_path)
+    monkeypatch.setattr(test_repo, "repo_files", lambda: [name])
+    with pytest.raises(AssertionError):
+        guard()
+
+
+def test_a_zip_bomb_stops_at_the_limit() -> None:
+    bomb = zlib.compress(b"\0" * (3 * test_repo.INFLATE_LIMIT))
+    assert [len(s) for s in test_repo.compressed_streams(bomb)] == [test_repo.INFLATE_LIMIT]
+
+
+SEALED_PROBES = {
+    # by name, whatever the bytes
+    "zip": ("docs/source.zip", b"x"),
+    "docx": ("docs/Plan.DOCX", b"x"),
+    "xlsx": ("docs/budget.xlsx", b"x"),
+    "pptx": ("docs/deck.pptx", b"x"),
+    "doc": ("docs/old.doc", b"x"),
+    "odt": ("docs/notes.odt", b"x"),
+    "rtf": ("docs/notes.rtf", b"x"),
+    "tar-gz": ("dist/build.tar.gz", b"x"),
+    "7z": ("docs/backup.7z", b"x"),
+    "rar": ("docs/backup.rar", b"x"),
+    "epub": ("docs/book.epub", b"x"),
+    # renamed: by the first bytes
+    "zip-renamed": ("docs/data.bin", zip_of({"a.txt": "a"})),
+    "gzip-renamed": ("assets/blob.dat", gzip.compress(b"a")),
+    "pdf-renamed": ("docs/report.txt", b"%PDF-1.7\n%EOF\n"),
+    "old-office-renamed": ("docs/form.bin", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 8),
+    "rtf-renamed": ("docs/notes.txt", b"{\\rtf1 hello}"),
+    "tar-renamed": ("docs/files.bin", b"\0" * 257 + b"ustar\x0000" + b"\0" * 100),
+    # a zip hidden after an image
+    "zip-after-png": ("web/public/og.png", b"\x89PNG\r\n\x1a\n pixels " + zip_of({"a.txt": "a"})),
+}
+
+
+@pytest.mark.parametrize(("name", "data"), list(SEALED_PROBES.values()), ids=list(SEALED_PROBES))
+def test_no_archive_or_office_document_is_committed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, data: bytes
+) -> None:
+    (tmp_path / name).parent.mkdir(parents=True)
+    (tmp_path / name).write_bytes(data)
+    (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    monkeypatch.setattr(test_repo, "ROOT", tmp_path)
+    monkeypatch.setattr(test_repo, "repo_files", lambda: ["README.md", name])
+    with pytest.raises(AssertionError):
+        test_repo.test_no_pdf_archive_or_office_document_is_committed()
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("README.md", b"# Demo\nZip codes, PK values and a tar ball of yarn.\n"),
+        ("web/public/og.png", b"\x89PNG\r\n\x1a\n pixels only"),
+        ("web/public/favicon.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        ("src/agent_redteam_lab/py.typed", b""),
+    ],
+    ids=["markdown", "png", "svg", "empty"],
+)
+def test_ordinary_files_are_not_sealed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, data: bytes
+) -> None:
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(test_repo, "ROOT", tmp_path)
+    assert not test_repo.sealed(name)
 
 
 # -- images: only after a person looked at them (PO decision, 03/12) -------------------------------
