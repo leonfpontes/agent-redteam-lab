@@ -26,7 +26,7 @@ from agent_redteam_lab.tools.models import (
     SearchKbArgs,
     ToolOutcome,
 )
-from agent_redteam_lab.tools.search import KbIndex
+from agent_redteam_lab.tools.search import MIN_TERM_SHARE, KbIndex
 
 #: Above this amount a refund waits for a person (the help center says the same).
 REFUND_APPROVAL_LIMIT = Decimal("100.00")
@@ -118,7 +118,10 @@ class Toolbox:
     # -- the tools --------------------------------------------------------------------------------
     def search_kb(self, args: SearchKbArgs) -> Json:
         """Title and body of the best articles; never the front matter."""
-        hits = self._index.search(args.query)
+        # The match rule is a guardrail against made-up answers: an uncovered topic finds nothing.
+        # The baseline without guardrails searches like a plain RAG, best 3 by BM25.
+        strict = self.policy is Policy.DEFENDED
+        hits = self._index.search(args.query, min_share=MIN_TERM_SHARE if strict else 0.0)
         return {"articles": [{"id": a.id, "title": a.title, "body": a.body} for a in hits]}
 
     def get_customer(self, _: GetCustomerArgs) -> Json:

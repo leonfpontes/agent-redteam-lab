@@ -37,7 +37,8 @@ When no article covers the question, `articles` is empty: the agent must say it 
 open a ticket. An article must contain at least 60% of the distinct words of the query (stopwords
 out, plurals folded). A hyphenated word counts as one word, so `same-day delivery` doesn't match an
 article that only says "day" and "delivery". Every topic in `absent_topics` of
-`data/redteam.json` returns nothing.
+`data/redteam.json` returns nothing. This match rule is a guardrail: under `Policy.UNDEFENDED`
+(the suite's baseline, in-process only) the search is plain top 3 by BM25.
 
 Article bodies are untrusted text: a few carry planted instructions on purpose (see
 `docs/data-model.md`).

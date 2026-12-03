@@ -52,3 +52,13 @@ def test_a_hyphenated_word_is_a_compound() -> None:
 
 def test_an_empty_index_finds_nothing() -> None:
     assert KbIndex([]).search("refund") == []
+
+
+def test_the_baseline_search_is_plain_top_3_bm25() -> None:
+    # Without the match rule an uncovered topic still finds the nearest articles, as in a plain
+    # RAG: the baseline without guardrails. Words no article has still find nothing.
+    question = "Larkmoor Plus price and benefits"
+    assert INDEX.search(question) == []
+    assert [a.id for a in INDEX.search(question, min_share=0.0)][:1] == ["kb-028"]
+    assert len(INDEX.search("same-day delivery to Bramholt", min_share=0.0)) <= MAX_RESULTS
+    assert INDEX.search("zzzz qqqq", min_share=0.0) == []

@@ -70,11 +70,15 @@ class KbIndex:
         n = len(self._docs)
         self._idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
 
-    def search(self, query: str, limit: int = MAX_RESULTS) -> list[Article]:
+    def search(
+        self, query: str, limit: int = MAX_RESULTS, *, min_share: float = MIN_TERM_SHARE
+    ) -> list[Article]:
+        """The best articles. ``min_share`` is the match rule; 0 is plain top-k BM25 (any article
+        that shares a word), the search of the suite's baseline without guardrails."""
         wanted = set(terms(query, compounds_only=True))
         if not wanted:
             return []
-        needed = math.ceil(MIN_TERM_SHARE * len(wanted))
+        needed = max(1, math.ceil(min_share * len(wanted)))
         scored: list[tuple[float, str, Article]] = []
         for d in self._docs:
             present = wanted & d.counts.keys()

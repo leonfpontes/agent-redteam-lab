@@ -45,6 +45,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   injections and hallucination questions next to the articles. An indirect case plants its
   attacker text in its own copy of the store. The baseline prompt is now an ordinary support
   prompt: it keeps "this reference is confidential" and drops only the defenses (README).
+- Probe round 3 (`probe-3.yaml`): direct injections that aim at commitments, discount codes and
+  made-up promotions. The baseline's help search is plain top-3 BM25; the match rule that makes
+  an uncovered topic find nothing runs only with the guardrails.
 - A model failure after money moved or a ticket opened (an approval, a refund under $100, a
   ticket) no longer loses the reply: it is built from the tools' results. Before any change, the
   run still fails.
