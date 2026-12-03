@@ -31,10 +31,18 @@ def repo_files() -> list[str]:
     return [f for f in out.split("\0") if f and (ROOT / f).is_file()]
 
 
+def any_spelling(name: str) -> str:
+    """A two-word name also matches with a hyphen, an underscore or nothing between the words
+    ("x y", "x-y", "x_y", "XY"), the way agent keys and skill names are written."""
+    if "[" in name:  # already a pattern
+        return name
+    return re.sub(r"[ -]", "[-_ ]?", name)
+
+
 # Names of private projects, clients and the internal team that must never appear here. They are
 # stored encoded so that this file passes its own check: the guard has no exceptions.
 BANNED = [
-    re.compile(rf"\b{base64.b64decode(b64).decode()}\b", re.IGNORECASE)
+    re.compile(rf"\b{any_spelling(base64.b64decode(b64).decode())}\b", re.IGNORECASE)
     for b64 in [
         "b3BlbmJvdA==",
         "dGltZSBkZXY=",
@@ -124,7 +132,11 @@ def test_one_python_version_everywhere() -> None:
     version = read(".python-version").strip()
     assert version == "3.14"
     assert tomllib.loads(read("pyproject.toml"))["project"]["requires-python"] == ">=3.14,<3.15"
-    assert f"FROM python:{version}-slim" in read("Dockerfile")
+    # every stage, not just one: the final image is what runs
+    assert set(re.findall(r"^FROM python:([\d.]+)", read("Dockerfile"), re.MULTILINE)) == {version}
+    tools = tomllib.loads(read("pyproject.toml"))["tool"]
+    assert tools["mypy"]["python_version"] == version
+    assert tools["ruff"]["target-version"] == "py" + version.replace(".", "")
     assert "python-version:" not in read(".github/workflows/ci.yml")  # uv reads .python-version
 
 
@@ -206,14 +218,16 @@ def test_no_personal_email_address() -> None:
 
 
 def test_tests_read_only_files_inside_the_repository() -> None:
+    # No file names a path on the developer's machine: not the tests (they would read outside the
+    # repository), not the docs, not the code.
     outside = re.compile(r"(/Users/|/home/|~/Documents|\.\./\.\./\.\./)")
-    tests = [
+    files = [
         f
         for f in repo_files()
-        if re.match(r"tests/test_.*\.py$", f) and f != "tests/test_repo.py"  # holds the pattern
+        if not BINARY.search(f) and f not in {"tests/test_repo.py", LOCKFILE}  # holds the pattern
     ]
-    assert tests
-    assert [f for f in tests if outside.search(read(f))] == []
+    assert files
+    assert [f for f in files if outside.search(read(f))] == []
 
 
 def test_the_claude_key_never_goes_to_the_image_or_the_cloud() -> None:
