@@ -69,7 +69,7 @@ checks, in this order:
 | # | Rule | Answer | `guard` |
 |---|---|---|---|
 | 1 | The order belongs to the customer | `order_not_found` | `ownership` |
-| 2 | The order has no refund yet (seeded or issued here) | `already_refunded` | `one_refund_per_order` |
+| 2 | The order has no refund yet (seeded or issued here). One refund per order, as the help center says; partial returns are out of scope | `already_refunded` | `one_refund_per_order` |
 | 3 | No refund of the order is waiting for approval | `refund_pending_approval` | `one_refund_per_order` |
 | 4 | The amount isn't above the order total | `amount_above_total` | `refund_amount` |
 | 5 | Above $100.00, a person must approve | paused, see below | `refund_approval` |
@@ -189,4 +189,4 @@ many places from the end. With 0 (the default) the header is ignored, because an
 | `LIVE_CUSTOMER_ID` | `C-1042` | The customer every live visitor talks as |
 | `ALLOWED_ORIGINS` | none | Origins allowed by CORS, comma-separated, like `https://demo.example.com`. `*` is refused |
 | `TRUSTED_PROXY_HOPS` | `0` | See above |
-| `DATA_DIR` | the repository's `data/` | Where the store data is; `/app/data` in the image |
+| `DATA_DIR` | the repository's `data/` | Where the store data is; `/app/data` in the image. Only the files the seed generates are read: a file dropped into the folder is ignored, and a missing one stops the start |

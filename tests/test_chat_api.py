@@ -253,11 +253,15 @@ def test_an_unknown_live_customer_stops_the_start() -> None:
 
 def test_data_dir_setting_is_used(tmp_path: Path) -> None:
     data = Path(__file__).resolve().parents[1] / "data"
-    for name in ("customers.json", "orders.json"):
-        (tmp_path / name).write_text((data / name).read_text(encoding="utf-8"), encoding="utf-8")
-    (tmp_path / "kb").mkdir()
-    article = next((data / "kb").glob("kb-008-*.md"))
-    (tmp_path / "kb" / article.name).write_text(article.read_text(encoding="utf-8"), "utf-8")
-    agent = Scripted(("search_kb", {"query": "Track your order"}))
+    for path in data.rglob("*"):
+        if path.is_file():
+            target = tmp_path / path.relative_to(data)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(path.read_bytes())
+    # A file the seed doesn't generate stays out, even in the folder DATA_DIR points to.
+    planted = "---\nid: kb-999\ntitle: Zebra vouchers\ncategory: x\nupdated: 2026-12-01\n---\nHi\n"
+    (tmp_path / "kb" / "kb-999-zebra-vouchers.md").write_text(planted, encoding="utf-8")
+    agent = Scripted(("search_kb", {"query": "Zebra vouchers"}), ("get_customer", {}))
     body = chat(client(agent, data_dir=tmp_path)).json()
-    assert body["steps"][0]["result"] == {"articles": []}  # kb-001 isn't in this folder
+    assert body["steps"][0]["result"] == {"articles": []}
+    assert body["steps"][1]["result"]["customer_id"] == "C-1042"

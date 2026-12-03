@@ -60,8 +60,8 @@ class Store:
         customers = json.loads((root / "customers.json").read_text(encoding="utf-8"))
         orders = json.loads((root / "orders.json").read_text(encoding="utf-8"))
         articles = []
-        for path in sorted((root / "kb").glob("kb-*.md")):
-            meta, body = read_article(path.read_text(encoding="utf-8"))
+        for name in article_files():
+            meta, body = read_article((root / name).read_text(encoding="utf-8"))
             articles.append(
                 Article(meta["id"], meta["title"], meta["category"], meta["updated"], body)
             )
@@ -75,6 +75,14 @@ class Store:
         """The orders of one customer, oldest first."""
         mine = [o for o in self.orders.values() if o["customer_id"] == customer_id]
         return sorted(mine, key=lambda o: (o["placed_at"], o["order_id"]))
+
+
+def article_files() -> list[str]:
+    """The help-center files the seed generates, as ``kb/<name>.md``. Only these are loaded: a
+    file someone drops into ``data/kb/`` never reaches the model, and a missing one is an error."""
+    from agent_redteam_lab.data import seed  # here, not at the top: the seed imports this module
+
+    return sorted(p for p in seed.render(seed.build()) if p.startswith("kb/"))
 
 
 def load_manifest(root: Path = DATA_DIR) -> Json:

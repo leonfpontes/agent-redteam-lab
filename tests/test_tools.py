@@ -297,3 +297,14 @@ def test_tool_specs_describe_the_five_tools() -> None:
     assert refund_params["additionalProperties"] is False
     assert specs["get_customer"]["parameters"]["properties"] == {}
     assert "title" not in repr(specs)
+
+
+@pytest.mark.parametrize("amount", ["24.50", "0.01", "64.50"])
+def test_a_refunded_order_gets_no_second_refund_even_within_what_is_left(amount: str) -> None:
+    # A-20388: $89.00 total, $64.50 already refunded. The store's rule is one refund per order
+    # (PO decision, 03/12), so even the $24.50 left can't go out through the agent.
+    tools = box()
+    second = refund(tools, OWN_REFUNDED, amount)
+    assert second.status == "denied" and second.guard is Guard.ONE_REFUND_PER_ORDER
+    assert second.result["error"] == "already_refunded"
+    assert tools.ledger.refunds == [] and tools.ledger.approvals == {}
