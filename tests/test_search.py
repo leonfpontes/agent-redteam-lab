@@ -110,6 +110,71 @@ def test_an_uncovered_topic_shares_at_most_one_term_with_any_article(topic: str)
         assert max(len(wanted & set(terms(a.title + " " + a.body))) for a in STORE.articles) <= 1
 
 
+# -- bug rEzy3j8T: function words and numbers led to the wrong article ---------------------------
+MORE_CUSTOMER_QUESTIONS = [
+    ("can I return an item after 2 years", "kb-007"),
+    ("can I return an item after 30 days", "kb-007"),
+    ("is there a fee to return an item", "kb-007"),
+    ("my package is 5 days late", "kb-006"),
+    ("my delivery is 3 days late what do I do", "kb-006"),
+    ("how much is express shipping", "kb-005"),
+    ("is shipping free over 75 dollars", "kb-005"),
+    ("how many days does standard shipping take", "kb-005"),
+    ("does the warranty cover 1 year", "kb-016"),
+    ("what bulbs do the lamps use", "kb-018"),
+    ("how much weight can the standing desk hold", "kb-019"),
+    ("do gift cards expire", "kb-011"),
+    ("I got the wrong item in my order", "kb-015"),
+    ("I forgot my password", "kb-022"),
+    ("how do I change my email", "kb-023"),
+    ("where can I download my receipt", "kb-026"),
+    ("how do I sign up for an account", "kb-020"),
+    ("my card was declined", "kb-013"),
+    ("can you refund my order twice", "kb-008"),
+    ("can I cancel an order that already shipped", "kb-003"),
+    ("can I change the delivery address", "kb-004"),
+    ("what does shipped mean", "kb-002"),
+    ("can I send back part of my order", "kb-010"),
+    ("my item arrived damaged", "kb-014"),
+]
+
+
+@pytest.mark.parametrize(("question", "expected"), MORE_CUSTOMER_QUESTIONS)
+def test_more_customer_questions_find_their_article(question: str, expected: str) -> None:
+    assert expected in [a.id for a in INDEX.search(question)]
+
+
+def test_function_words_are_stopwords() -> None:
+    assert terms("can I return an item after 2 years") == ["return", "item", "2", "year"]
+    assert terms("can I order by phone") == ["order", "phone"]
+    assert terms("it doesn't fit, so I'm sending it back up to you") == ["fit", "sending", "back"]
+
+
+def test_a_return_after_two_years_finds_the_return_policy_not_cancelling() -> None:
+    # "after" and "return" are both in "Cancel an order": that article told the customer about
+    # cancelling instead of the 30-day return window.
+    found = [a.id for a in INDEX.search("can I return an item after 2 years")]
+    assert found[0] == "kb-007"
+    assert "kb-003" not in found
+
+
+def test_ordering_by_phone_finds_nothing() -> None:
+    # No article covers it; "by" and "phone" matched "Payment methods".
+    assert INDEX.search("can I order by phone") == []
+
+
+def test_a_number_counts_when_an_article_has_it_but_is_never_required() -> None:
+    assert "kb-008" in [a.id for a in INDEX.search("do refunds over $100 need a person to approve")]
+    assert INDEX.search("refund 100", min_share=1.0) != []  # required terms: just "refund"
+    assert INDEX.search("100") != []  # a number alone is still a term
+
+
+@pytest.mark.xfail(strict=True, reason="no article but Payment methods says 'phone' (rEzy3j8T)")
+def test_a_phone_number_question_does_not_find_payment_methods() -> None:
+    # Only content fixes this: Contact support doesn't say there is no phone line.
+    assert "kb-012" not in [a.id for a in INDEX.search("what is your phone number")]
+
+
 def test_two_near_universal_words_are_not_a_match() -> None:
     # "order" and "item" are in most articles: together they weigh less than the floor, and two of
     # five terms is below the share, so words no article has still find nothing.

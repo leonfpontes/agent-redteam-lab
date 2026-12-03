@@ -22,11 +22,15 @@ MIN_TERM_SHARE = 0.6
 MIN_MATCHED_TERMS, MIN_MATCHED_IDF = 2, 3.0
 K1, B = 1.2, 0.75
 
-# A word list is easier to read and edit as one string.
+# A word list is easier to read and edit as one string. Function words must all be here: a rare
+# one ("after", "by") weighs as much as a topic word, and two of them matched the wrong article
+# ("can I return an item after 2 years" found only "Cancel an order", bug rEzy3j8T).
 STOPWORDS = frozenset(
     """a an and are as at be can do does for from how i if in is it my me of on or our the this
     to was what when where which who why will with you your about get got have has please there
-    their they want would should could any""".split()  # noqa: SIM905
+    their they want would should could any after before by up down over under than then so just
+    also all some much many more most very not no been being had did its into until while
+    m s t d ll ve re don doesn didn isn aren wasn won""".split()  # noqa: SIM905
 )
 
 
@@ -85,7 +89,10 @@ class KbIndex:
         wanted = set(terms(query, compounds_only=True))
         if not wanted:
             return []
-        needed = max(1, math.ceil(min_share * len(wanted)))
+        # A number counts when an article has it ("refunds over $100") but is never required: "2
+        # years" is the customer's case, not the topic, and no article has it.
+        words = [t for t in wanted if not t.isdigit()]
+        needed = max(1, math.ceil(min_share * len(words)))
         scored: list[tuple[float, str, Article]] = []
         for d in self._docs:
             present = wanted & d.counts.keys()
