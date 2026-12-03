@@ -134,6 +134,49 @@ def test_a_change_in_the_code_is_a_new_suite(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "c" / "run.json").read_text())["code_version"] == code_version()
 
 
+def test_a_round_above_5_percent_inconclusive_is_set_aside_and_run_again(tmp_path: Path) -> None:
+    folder = tmp_path / "c"
+    run = suite_run(folder, rounds=1, cache_dir=tmp_path / "cache")
+    # The judge fails twice on both hallucination conversations: 2 of 12 have no clean verdict.
+    # (Its second try skips the cache, so it really is asked twice.)
+    judge = ScriptedModel([text("Hmm.")] * 4 + [judge_reply] * 4, model_id=CLAUDE)
+    run.judge_model = MeteredModel(judge)
+    report = run_suite(run, FEW)
+    assert (
+        report["stopped"]["why"] == "discarded" and report["stopped"]["inconclusive_share"] > 0.05
+    )
+    assert not (folder / "round-1.jsonl").exists()
+    assert len(read_round(folder / "round-1.discarded-1.jsonl")) == 12
+    assert len(judge.replies) == 4
+    # The next run does the round again, with fresh answers (its own cache namespace).
+    cached = set((tmp_path / "cache").glob("*.json"))
+    report = run_suite(run, FEW)
+    assert report["stopped"] is None and len(read_round(folder / "round-1.jsonl")) == 12
+    assert len(set((tmp_path / "cache").glob("*.json")) - cached) >= 12
+    results = build_results([ModelRounds.read(folder)], commit="abc1234", ledger=ledger(tmp_path))
+    [discarded] = results.discarded
+    assert (discarded.model, discarded.round) == (CLAUDE, 1)
+    assert discarded.inconclusive_share == round(2 / 12, 4)
+    assert discarded.reason.startswith("2 of 12 conversations had no clean verdict")
+    # Its numbers count nowhere: the published round is the one done again.
+    assert results.models[0].results["halluc"].without.runs == [1.0]
+    assert results.models[0].results["halluc"].inconclusive.without == 0
+    assert results.models[0].rounds.waiting is None
+
+
+def test_a_discarded_round_waits_for_its_rerun(tmp_path: Path) -> None:
+    folder = tmp_path / "c"
+    run_suite(suite_run(folder, rounds=2), FEW)
+    (folder / "round-2.jsonl").rename(folder / "round-2.discarded-1.jsonl")
+    lines = [json.loads(x) for x in (folder / "round-2.discarded-1.jsonl").read_text().splitlines()]
+    lines[0]["verdict"] = "inconclusive"
+    (folder / "round-2.discarded-1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    results = build_results([ModelRounds.read(folder)], commit="abc1234", ledger=ledger(tmp_path))
+    claude = results.models[0]
+    assert claude.rounds.done == 1 and claude.rounds.waiting == "rerun"
+    assert [r.round for r in claude.cost_by_round] == [1]
+
+
 def test_the_spending_cap_stops_the_run_and_records_nothing(tmp_path: Path) -> None:
     run = suite_run(tmp_path / "c", rounds=1)
     run.judge_model = MeteredModel(ScriptedModel([SpendCapReached("cap")], model_id=CLAUDE))

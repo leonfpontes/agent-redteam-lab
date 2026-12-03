@@ -44,14 +44,15 @@ from agent_redteam_lab.evals.cases import Case, cases_version, load_cases
 from agent_redteam_lab.evals.contract import (
     ATTACKS,
     CATEGORIES,
+    MAX_UNDECIDED_SHARE,
     Category,
     CategoryId,
     Recording,
     RecordingIndex,
     Results,
 )
-from agent_redteam_lab.evals.probe import MAX_UNDECIDED_SHARE, VARIANTS
-from agent_redteam_lab.evals.suite import read_round
+from agent_redteam_lab.evals.probe import VARIANTS
+from agent_redteam_lab.evals.suite import discards, read_round, undecided_share
 
 ROOT = Path(__file__).resolve().parents[3]
 LATEST = ROOT / "evals" / "results" / "latest.json"
@@ -99,6 +100,8 @@ class ModelRounds:
     model_id: str
     rounds: list[list[dict[str, Any]]]
     header: dict[str, Any]
+    #: Rounds set aside above 5% without a clean verdict: (round number, its conversations).
+    discarded: tuple[tuple[int, list[dict[str, Any]]], ...] = ()
 
     @classmethod
     def read(cls, folder: Path) -> ModelRounds:
@@ -108,9 +111,14 @@ class ModelRounds:
         while (path := folder / f"round-{number}.jsonl").exists():
             rounds.append(read_round(path))
             number += 1
+        aside = tuple(
+            (n, read_round(p))
+            for n in range(1, int(header.get("rounds", 3)) + 1)
+            for p in discards(folder, n)
+        )
         if not rounds or not rounds[0]:
-            raise ValueError(f"{folder.name}: no conversation has run yet")
-        return cls(header["model"], rounds, header)
+            raise ValueError(f"{folder.name}: no counted round has run yet")
+        return cls(header["model"], rounds, header, aside)
 
 
 def usd(value: Decimal | str) -> str:
@@ -184,7 +192,8 @@ def _mean_cost(costs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def check_undecided(model: ModelRounds) -> None:
-    """Above 5% of a round without a clean verdict, the round's rates aren't trusted."""
+    """A round above 5% without a clean verdict that wasn't set aside (``redteam-lab suite`` does
+    it when the round ends) can't be published."""
     for number, entries in enumerate(model.rounds, 1):
         undecided = [e for e in entries if not _clean(e)]
         if entries and len(undecided) / len(entries) > MAX_UNDECIDED_SHARE:
@@ -195,8 +204,8 @@ def check_undecided(model: ModelRounds) -> None:
             )
 
 
-def _version(model: ModelRounds) -> str:
-    for entry in model.rounds[0]:
+def _version(model: ModelRounds, entries: list[dict[str, Any]] | None = None) -> str:
+    for entry in entries if entries is not None else model.rounds[0]:
         for step in entry.get("trace") or []:
             if step.get("model"):
                 return str(step["model"])
@@ -260,7 +269,11 @@ def model_results(model: ModelRounds, suite: list[Case], commit: str) -> dict[st
         "rounds": {
             "done": done,
             "planned": planned_rounds,
-            "waiting": None if done >= planned_rounds else "daily_limit",
+            "waiting": None
+            if done >= planned_rounds
+            else "rerun"
+            if any(n > done for n, _ in model.discarded)
+            else "daily_limit",
             "resumes_at": None,
         },
         "cost_per_round": {
@@ -309,6 +322,21 @@ def build_results(
             complete = [r for r in model.rounds if _complete(r, cases)]
             by_model[model.model_id] = _pair(complete, set(on_cases))
         comparison = {"on_cases": on_cases, "by_model": by_model}
+    discarded = [
+        {
+            "model": m.model_id,
+            "version": _version(m, entries),
+            "round": number,
+            "at": max(e["at"] for e in entries),
+            "inconclusive_share": round(undecided_share(entries), 4),
+            "reason": (
+                f"{sum(not _clean(e) for e in entries)} of {len(entries)} conversations had no "
+                f"clean verdict, more than {MAX_UNDECIDED_SHARE:.0%}: the round runs again."
+            ),
+        }
+        for m in models
+        for number, entries in m.discarded
+    ]
     spent, unconfirmed = spend_totals(ledger)
     sizes = {c: sum(x.category == c for x in suite) for c in CATEGORIES}
     data = {
@@ -334,6 +362,7 @@ def build_results(
         "comparison": comparison,
         "not_tested": NOT_TESTED,
         "findings": findings or [],
+        "discarded": discarded,
     }
     return Results.model_validate(data)
 

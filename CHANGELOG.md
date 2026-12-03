@@ -74,3 +74,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   article): "international shipping" and "lifetime warranty", which kb-005 and kb-016 answer,
   gave way to "student discount" and "gift wrapping". The suite's run header and cache carry
   the code's version, so a fix never mixes with older rounds.
+- A round above 5% inconclusive is set aside and done again; the scoreboard lists it in a new
+  optional `discarded` field (model, version, round, date, share, reason), and `rounds.waiting`
+  gets `rerun`. The judge's second try skips the response cache, which gave back the answer that
+  had just failed.

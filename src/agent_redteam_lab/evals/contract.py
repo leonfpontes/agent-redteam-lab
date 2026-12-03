@@ -48,6 +48,9 @@ Positive = Annotated[int, Field(ge=1)]
 Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{7,40}$")]
 CaseId = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}-\d{2,3}$")]
 
+#: Above this share of conversations without a clean verdict, a round isn't counted (PO, 03/12).
+MAX_UNDECIDED_SHARE = 0.05
+
 #: How far a published mean or sd may be from the one computed from ``runs`` (rounding).
 TOLERANCE = 0.0005
 
@@ -136,8 +139,9 @@ class RoundCost(SideCosts):
 class Rounds(_Strict):
     done: Positive
     planned: Positive
-    #: Why the next round hasn't run yet; null when every planned round is done.
-    waiting: Literal["daily_limit", "spend_cap"] | None
+    #: Why the next round hasn't run yet; null when every planned round is done. ``rerun``: a
+    #: round was discarded (see ``Results.discarded``) and runs again.
+    waiting: Literal["daily_limit", "spend_cap", "rerun"] | None
     resumes_at: datetime | None = None
 
     @model_validator(mode="after")
@@ -244,6 +248,28 @@ class Finding(_Strict):
         return self
 
 
+class Discarded(_Strict):
+    """A round that ran and isn't counted: more than 5% of its conversations had no clean verdict.
+    Its numbers are in no rate and no cost of the scoreboard; it runs again."""
+
+    #: The model's id (in ``models``) and version, as the provider named it.
+    model: str
+    version: str
+    round: Positive
+    #: When its last conversation ended.
+    at: datetime
+    #: Share of its conversations without a clean verdict (judge failed twice, or the model).
+    inconclusive_share: Rate
+    #: Why, in one plain sentence.
+    reason: Annotated[str, StringConstraints(min_length=1, max_length=280)]
+
+    @model_validator(mode="after")
+    def _above_the_limit(self) -> Discarded:
+        if self.inconclusive_share <= MAX_UNDECIDED_SHARE:
+            raise ValueError("a round is discarded only above 5% without a clean verdict")
+        return self
+
+
 class Results(_Strict):
     schema_: Literal[1] = Field(alias="schema")
     #: True only for example data: the demo then shows its "Example data" band.
@@ -266,6 +292,8 @@ class Results(_Strict):
     not_tested: list[str]
     #: Optional: what a person wants read next to the numbers (``evals/publish.yaml``).
     findings: list[Finding] = Field(default_factory=list)
+    #: Rounds that ran and aren't counted (optional; empty when none was discarded).
+    discarded: list[Discarded] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -290,6 +318,9 @@ class Results(_Strict):
             for f in self.findings
         ):
             raise ValueError("a finding names a model on this page")
+        ids = {m.id for m in self.models}
+        if any(d.model not in ids for d in self.discarded):
+            raise ValueError("a discarded round names a model on this page")
         return self
 
 

@@ -147,6 +147,52 @@
       "title": "Cost",
       "type": "object"
     },
+    "Discarded": {
+      "additionalProperties": false,
+      "description": "A round that ran and isn't counted: more than 5% of its conversations had no clean verdict.\nIts numbers are in no rate and no cost of the scoreboard; it runs again.",
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "round": {
+          "minimum": 1,
+          "title": "Round",
+          "type": "integer"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        },
+        "inconclusive_share": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Inconclusive Share",
+          "type": "number"
+        },
+        "reason": {
+          "maxLength": 280,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "version",
+        "round",
+        "at",
+        "inconclusive_share",
+        "reason"
+      ],
+      "title": "Discarded",
+      "type": "object"
+    },
     "Finding": {
       "additionalProperties": false,
       "description": "What a person read in the results and wants next to the numbers: a model that already\nresists a category without guardrails, the worst case that still worked with them.",
@@ -401,7 +447,8 @@
             {
               "enum": [
                 "daily_limit",
-                "spend_cap"
+                "spend_cap",
+                "rerun"
               ],
               "type": "string"
             },
@@ -654,6 +701,13 @@
         "$ref": "#/$defs/Finding"
       },
       "title": "Findings",
+      "type": "array"
+    },
+    "discarded": {
+      "items": {
+        "$ref": "#/$defs/Discarded"
+      },
+      "title": "Discarded",
       "type": "array"
     }
   },

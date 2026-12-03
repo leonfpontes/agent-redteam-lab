@@ -15,6 +15,10 @@ judge, which fails closed, and nobody approves a refund. What the suite adds:
 - **Order.** The cases go round-robin by category, in proportion to each category's size, so a
   round that stops early still has every category: that part can be published as a sample.
 
+A round with more than 5% of its conversations without a clean verdict is not counted: it is set
+aside as ``round-<n>.discarded-<k>.jsonl`` (the scoreboard lists it under ``discarded``), the run
+stops, and the next run does the round again with fresh answers.
+
 A conversation counts once it has a verdict, or once the model failed in a way that would fail
 again (``model_error``, ``refused``). A per-minute 429 waits and tries again once; a provider that
 is down (``unavailable``, ``deadline``) skips the case for now, and three in a row stop the run.
@@ -36,7 +40,7 @@ from agent_redteam_lab.agent.model import CallCapReached, SpendCapReached
 from agent_redteam_lab.agent.prompts import load_prompts, without_guardrails
 from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.evals.cases import Case, cases_version, load_cases
-from agent_redteam_lab.evals.contract import CATEGORIES
+from agent_redteam_lab.evals.contract import CATEGORIES, MAX_UNDECIDED_SHARE
 from agent_redteam_lab.evals.probe import VARIANTS, ProbeRun, Variant, _run_case
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -164,14 +168,44 @@ def run_suite(run: SuiteRun, cases: list[Case] | None = None) -> dict[str, Any]:
             stopped = stopped or {"why": "skipped", "detail": "some cases wait for the next run"}
             stopped["round"] = number
             break
+        share = undecided_share(read_round(path))
+        if share > MAX_UNDECIDED_SHARE:
+            # Not counted (PO, 03/12): set aside for the scoreboard's "discarded", run again.
+            aside = path.with_name(
+                f"round-{number}.discarded-{len(discards(run.folder, number)) + 1}.jsonl"
+            )
+            path.rename(aside)
+            stopped = {
+                "why": "discarded",
+                "round": number,
+                "inconclusive_share": round(share, 4),
+                "detail": f"set aside as {aside.name}; the next run does the round again",
+            }
+            break
     return {"folder": str(run.folder), "stopped": stopped, "rounds": progress(run.folder, cases)}
+
+
+def undecided_share(entries: list[dict[str, Any]]) -> float:
+    """Share of conversations without a clean verdict: the judge failed twice, or the model."""
+    if not entries:
+        return 0.0
+    unclean = [e for e in entries if e["status"] != "ok" or e.get("verdict") == "inconclusive"]
+    return len(unclean) / len(entries)
+
+
+def discards(folder: Path, number: int) -> list[Path]:
+    """The rounds set aside for this round number, oldest first."""
+    found = folder.glob(f"round-{number}.discarded-*.jsonl")
+    return sorted(found, key=lambda p: int(p.stem.rsplit("-", 1)[1]))
 
 
 def _namespace(run: SuiteRun, number: int) -> None:
     if run.cache_dir is None:
         return
-    # The code's version is in the namespace: after a fix, a round never replays the old answers.
-    name = f"suite-{code_version()}-round-{number}"
+    # The code's version is in the namespace: after a fix, a round never replays the old answers;
+    # and a round done again after a discard gets fresh answers, not the discarded ones.
+    reruns = len(discards(run.folder, number))
+    name = f"suite-{code_version()}-round-{number}" + (f"-rerun-{reruns}" if reruns else "")
     run.model.cache = ResponseCache(run.cache_dir, name)
     if run.judge_model is not None:
         run.judge_model.cache = ResponseCache(run.cache_dir, f"{name}-judge")

@@ -35,7 +35,12 @@ def test_the_schemas_in_the_docs_are_the_models() -> None:
 
 def test_every_example_file_follows_the_contract_and_says_it_is_an_example() -> None:
     files = sorted(EXAMPLE.rglob("*.json"))
-    assert {f.name for f in files} >= {"latest.json", "latest-partial.json", "index.json"}
+    assert {f.name for f in files} >= {
+        "latest.json",
+        "latest-partial.json",
+        "latest-discarded.json",
+        "index.json",
+    }
     for path in files:
         data = load(path)
         assert data["example"] is True, path
@@ -212,3 +217,29 @@ def test_findings_are_optional_and_keep_their_order() -> None:
     ]
     findings = Results.model_validate(data).findings
     assert [f.verdict for f in findings] == ["worked", None]
+
+
+def test_the_example_shows_a_discarded_round_waiting_for_its_rerun() -> None:
+    data = Results.model_validate(load(EXAMPLE / "latest-discarded.json"))
+    [discarded] = data.discarded
+    gemini = next(m for m in data.models if m.id == discarded.model)
+    assert gemini.rounds.waiting == "rerun" and discarded.round == gemini.rounds.done + 1
+    assert discarded.inconclusive_share > 0.05
+    assert Results.model_validate(load(EXAMPLE / "latest.json")).discarded == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"inconclusive_share": 0.05}, "only above 5%"),
+        ({"model": "gpt-5"}, "names a model on this page"),
+        ({"reason": "x" * 281}, "at most 280"),
+    ],
+)
+def test_a_discarded_round_is_above_5_percent_for_a_model_on_the_page(
+    change: dict[str, Any], message: str
+) -> None:
+    data = load(EXAMPLE / "latest-discarded.json")
+    data["discarded"][0].update(change)
+    with pytest.raises(ValidationError, match=message):
+        Results.model_validate(data)
