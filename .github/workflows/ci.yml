@@ -28,3 +28,30 @@ jobs:
         run: |
           # docker build and GET /health from the container
           ./scripts/docker-check.sh
+
+  web:
+    name: Web demo, types, format, unit and screen tests, build and e2e in Chromium
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      # pnpm's version comes from "packageManager" in web/package.json, the one the team runs.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.17.0'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # typecheck, format:check, the unit and screen tests and the production build
+      - run: pnpm check
+      - run: pnpm exec playwright install --with-deps chromium
+      # The built demo on its own port, with strictPort and no server reused (playwright.config.ts).
+      - name: e2e on the built demo, desktop and Pixel 7
+        run: pnpm e2e
+        env:
+          E2E_PORT: '4480'

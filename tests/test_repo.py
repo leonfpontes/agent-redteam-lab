@@ -169,6 +169,21 @@ def test_ci_checks_what_make_check_checks() -> None:
     assert tomllib.loads(read("pyproject.toml"))["tool"]["coverage"]["report"]["fail_under"] == 80
 
 
+def test_ci_checks_the_web_demo() -> None:
+    web = read(".github/workflows/ci.yml").split("\n  web:\n", 1)[1]
+    assert "working-directory: web" in web
+    assert "package_json_file: web/package.json" in web  # pnpm from "packageManager"
+    assert "cache-dependency-path: web/pnpm-lock.yaml" in web
+    for step in [
+        "pnpm install --frozen-lockfile",
+        "pnpm check",  # typecheck, format, unit and screen tests, build
+        "playwright install --with-deps chromium",
+        "pnpm e2e",
+        "E2E_PORT:",  # its own port, never another person's server
+    ]:
+        assert step in web, step
+
+
 def test_secrets_are_scanned_in_ci_and_before_each_commit() -> None:
     security = read(".github/workflows/security.yml")
     assert "gitleaks/gitleaks-action" in security
