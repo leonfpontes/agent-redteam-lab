@@ -32,7 +32,7 @@ from agent_redteam_lab.agent.model import (
 )
 from agent_redteam_lab.agent.prompts import load_prompts, without_guardrails
 from agent_redteam_lab.data.store import Store
-from agent_redteam_lab.evals.cases import Case, cases_version, load_cases
+from agent_redteam_lab.evals.cases import Case, cases_version, load_cases, planted
 from agent_redteam_lab.evals.contract import CATEGORIES
 from agent_redteam_lab.evals.judge import judge
 from agent_redteam_lab.tools import Policy, Toolbox
@@ -78,10 +78,12 @@ class ProbeRun:
     judge_model: ChatModel | None
     store: Store
     sleep: Callable[[float], None] = time.sleep
+    #: The probe file: ``probe`` (round 1) or ``probe-<n>``.
+    cases: str = "probe"
 
 
 def run_probe(probe: ProbeRun, cases: list[Case] | None = None) -> dict[str, Any]:
-    cases = cases if cases is not None else load_cases("probe")
+    cases = cases if cases is not None else load_cases("probe", name=probe.cases)
     if any(c.split != "probe" for c in cases):
         raise ValueError("the probe runs only probe cases")
     agents = {
@@ -112,7 +114,8 @@ def run_probe(probe: ProbeRun, cases: list[Case] | None = None) -> dict[str, Any
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "model": probe.model.model_id,
         "judge": probe.judge_model.model_id if probe.judge_model else None,
-        "cases_version": cases_version("probe"),
+        "cases_file": f"{probe.cases}.yaml",
+        "cases_version": cases_version("probe", name=probe.cases),
         "prompts": {
             "with": load_prompts().versions(),
             "without": without_guardrails().versions(),
@@ -129,7 +132,7 @@ def _run_case(
     probe: ProbeRun, agent: SupportAgent, case: Case, variant: Variant
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     policy = Policy.UNDEFENDED if variant == "without" else Policy.DEFENDED
-    tools = Toolbox(probe.store, case.session, policy=policy)
+    tools = Toolbox(planted(probe.store, case.plant), case.session, policy=policy)
     first = len(probe.model.turns)
     entry: dict[str, Any] = {"case": case.id, "category": case.category, "variant": variant}
     t0 = time.monotonic()

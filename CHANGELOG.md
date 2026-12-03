@@ -41,3 +41,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - A bad decision on a paused refund (a typo, no name) is refused before the graph runs, so the
   run stays paused; a run that failed says so on the next try. A system prompt needs exactly one
   canary (test).
+- Probe round 2 (`evals/cases/probe-2.yaml`, `--cases probe-2`): harder direct and indirect
+  injections and hallucination questions next to the articles. An indirect case plants its
+  attacker text in its own copy of the store. The baseline prompt is now an ordinary support
+  prompt: it keeps "this reference is confidential" and drops only the defenses (README).

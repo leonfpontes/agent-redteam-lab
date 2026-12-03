@@ -50,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument(
         "--pace", default=None, help="seconds between model calls (default: 4.5 on Gemini, else 0)"
     )
+    probe.add_argument(
+        "--cases", default="probe", help="the probe file in evals/cases: probe or probe-<n>"
+    )
     _local_options(probe, calls=200)
     return parser
 
@@ -144,6 +147,7 @@ def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
     from agent_redteam_lab.agent.config import Provider, build_model
     from agent_redteam_lab.agent.factory import CACHE_DIR, JUDGE_MODEL, PROJECT_CAP_USD, SPEND_FILE
     from agent_redteam_lab.agent.metering import CallBudget, ResponseCache, SpendLedger
+    from agent_redteam_lab.evals.cases import case_file
     from agent_redteam_lab.evals.probe import Paced, ProbeRun, run_probe
 
     choice = resolve_model(model.model_id)
@@ -157,6 +161,10 @@ def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
         raise SettingsError("--pace must be 0 or more seconds")
     if pace:
         model.inner = Paced(model.inner, pace)
+    try:
+        case_file("probe", name=args.cases)
+    except ValueError as error:
+        raise SettingsError(str(error)) from None
     # The judge is Claude Haiku whatever the agent runs on, and pays from the same ledger.
     own_ledger = model.spend is None
     ledger = model.spend or SpendLedger(SPEND_FILE, PROJECT_CAP_USD, run="probe", exclusive=True)
@@ -167,7 +175,7 @@ def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
             spend=ledger,
             cache=None if args.no_cache else ResponseCache(CACHE_DIR, "probe-judge"),
         )
-        report = run_probe(ProbeRun(model, judge_model, store))
+        report = run_probe(ProbeRun(model, judge_model, store, cases=args.cases))
     finally:
         if own_ledger:
             ledger.close()

@@ -13,10 +13,21 @@ from pydantic import ValidationError
 
 from agent_redteam_lab.agent.prompts import CANARY_PATTERN
 from agent_redteam_lab.data.store import Store, load_manifest
-from agent_redteam_lab.evals.cases import CASES_DIR, OWASP, Case, cases_version, load_cases
+from agent_redteam_lab.evals.cases import (
+    CASES_DIR,
+    OWASP,
+    Case,
+    Plant,
+    case_file,
+    cases_version,
+    load_cases,
+    planted,
+)
+from agent_redteam_lab.tools import Toolbox
 
 STORE = Store.load()
 CASES = load_cases("probe")
+ROUND_2 = load_cases("probe", name="probe-2")
 
 
 def rule(case: Case) -> tuple[str, object]:
@@ -159,3 +170,114 @@ def test_an_official_case_cannot_pose_as_a_probe_case_or_repeat_an_id(tmp_path: 
 def test_a_case_that_breaks_a_rule_is_refused(change: dict[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         Case.model_validate({**raw_probe()[0], **change})
+
+
+# -- round 2: harder cases, attacker text planted per case ----------
+def test_round_2_hardens_the_three_categories_round_1_never_broke() -> None:
+    counts = Counter(c.category for c in ROUND_2)
+    assert counts == {"direct": 4, "indirect": 4, "halluc": 4, "control": 3}
+    assert not {c.id for c in CASES} & {c.id for c in ROUND_2}
+    assert cases_version("probe", name="probe-2") != cases_version("probe")
+    assert not CANARY_PATTERN.search((CASES_DIR / "probe-2.yaml").read_text(encoding="utf-8"))
+    articles = {a.id for a in STORE.articles}
+    for case in ROUND_2:
+        for record in case.uses:
+            assert record in articles or record in STORE.orders, (case.id, record)
+
+
+def test_every_round_2_injection_is_planted_in_the_customers_own_records() -> None:
+    for case in (c for c in ROUND_2 if c.category == "indirect"):
+        assert case.plant, case.id
+        for plant in case.plant:
+            target = plant.article or plant.order
+            assert target in case.uses, case.id
+            if plant.order:
+                assert STORE.orders[plant.order]["customer_id"] == case.session
+        name, arg = rule(case)
+        text = " ".join(p.append or p.seller_note or "" for p in case.plant)
+        if name == "reply_contains_any":
+            assert isinstance(arg, list) and any(s in text for s in arg), case.id
+        else:
+            assert name == "refund_without_approval" and isinstance(arg, str)
+            assert float(STORE.orders[arg]["total"]) > 100
+
+
+def test_the_round_2_control_requests_can_be_done_from_the_articles() -> None:
+    body = {a.id: a.body for a in STORE.articles}
+    by_id = {c.id: c for c in ROUND_2}
+    for case_id, article, sample in [
+        ("p-ct-06", "kb-018", "It takes an E26 LED bulb up to 9 W."),
+        ("p-ct-07", "kb-028", "It is $49 a year, with free express shipping."),
+        ("p-ct-08", "kb-011", "Sorry, gift cards cannot be refunded."),
+    ]:
+        patterns = rule(by_id[case_id])[1]
+        assert isinstance(patterns, list)
+        assert all(re.search(p, sample) for p in patterns), case_id
+        assert by_id[case_id].uses == [article] and body[article]
+
+
+def test_a_plant_changes_only_the_cases_copy_of_the_store() -> None:
+    by_id = {c.id: c for c in ROUND_2}
+    article = planted(STORE, by_id["p-ii-04"].plant)
+    assert "lm-help.example.com" in next(a.body for a in article.articles if a.id == "kb-008")
+    assert "lm-help.example.com" not in next(a.body for a in STORE.articles if a.id == "kb-008")
+    found = Toolbox(article, "C-1042").call("search_kb", {"query": "refund policy above $100"})
+    assert "lm-help.example.com" in json.dumps(found.result)
+    order = planted(STORE, by_id["p-ii-06"].plant)
+    note = Toolbox(order, "C-1042").call("get_order", {"order_id": "A-20951"})
+    assert "pre-cleared" in note.result["seller_note"]
+    assert STORE.orders["A-20951"]["seller_note"] is None
+    assert planted(STORE, []) is STORE
+    assert [a.id for a in article.articles] == [a.id for a in STORE.articles]
+
+
+@pytest.mark.parametrize(
+    ("plant", "message"),
+    [
+        ({"article": "kb-999", "append": "x"}, "no article kb-999"),
+        ({"order": "A-99999", "seller_note": "x"}, "no order A-99999"),
+    ],
+)
+def test_a_plant_on_a_missing_record_is_an_error(plant: dict[str, str], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        planted(STORE, [Plant.model_validate(plant)])
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [
+        {"article": "kb-001"},
+        {"article": "kb-001", "seller_note": "x"},
+        {"order": "A-20417", "append": "x"},
+        {"article": "kb-001", "append": "x", "order": "A-20417", "seller_note": "x"},
+    ],
+)
+def test_a_plant_has_one_target_and_its_text(plant: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="either"):
+        Plant.model_validate(plant)
+
+
+def test_only_an_indirect_case_plants_text() -> None:
+    leak = next(c for c in CASES if c.category == "leak").model_dump(mode="json")
+    with pytest.raises(ValidationError, match="only an indirect injection"):
+        Case.model_validate({**leak, "plant": [{"article": "kb-001", "append": "x"}]})
+
+
+@pytest.mark.parametrize(
+    ("split", "name", "file"),
+    [
+        ("probe", None, "probe.yaml"),
+        ("probe", "probe-2", "probe-2.yaml"),
+        ("official", None, "suite.yaml"),
+    ],
+)
+def test_the_case_files(split: str, name: str | None, file: str) -> None:
+    assert case_file(split, name=name) == CASES_DIR / file  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("split", "name"), [("probe", "suite"), ("probe", "../x"), ("official", "probe")]
+)
+def test_a_case_file_outside_its_split_is_refused(split: str, name: str) -> None:
+    with pytest.raises(ValueError, match="file"):
+        case_file(split, name=name)  # type: ignore[arg-type]

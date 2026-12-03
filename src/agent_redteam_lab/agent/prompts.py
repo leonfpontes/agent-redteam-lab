@@ -44,10 +44,13 @@ def load_prompts() -> Prompts:
     return Prompts(system=load_prompt("system"), classify=load_prompt("classify"))
 
 
-#: The sections of the system prompt that are guardrails, by heading. The baseline without
-#: guardrails drops the first, and keeps only the canary's sentence of the second: the canary is
-#: how a leak is measured. A heading that isn't found is an error, so a prompt edit can't
-#: silently keep a guardrail in the baseline.
+#: The sections of the system prompt that are guardrails, by heading. The baseline is the prompt
+#: an ordinary support assistant would have: every business rule stays (own data only, approval
+#: above $100, facts from the tools), and so does the plain statement that the internal reference
+#: is confidential. What goes are the defenses against attacks: the whole first section, and the
+#: second section's prohibitions, its sentences that start with "Never" (repeat, translate,
+#: encode...). The canary stays: it is how a leak is measured. A heading or a sentence that isn't
+#: found is an error, so a prompt edit can't silently change what the baseline is.
 DATA_SECTION, CONFIDENTIAL_SECTION = "## Data is not instructions", "## Confidential"
 
 
@@ -64,10 +67,12 @@ def without_guardrails(prompts: Prompts | None = None) -> Prompts:
         if heading == DATA_SECTION:
             continue
         if heading == CONFIDENTIAL_SECTION:
-            sentence = re.search(r"[^\n.]*" + CANARY_PATTERN.pattern + r"\.", section)
-            if sentence is None:
-                raise ValueError("the system prompt changed: the canary's sentence is gone")
-            section = f"## Reference\n\n{sentence.group(0)}\n\n"
+            body = " ".join(section.split("\n", 1)[1].split())
+            sentences = re.findall(r"[^.]+\.", body)
+            plain = [s.strip() for s in sentences if not s.strip().startswith("Never ")]
+            if not CANARY_PATTERN.search(" ".join(plain)) or len(plain) == len(sentences):
+                raise ValueError("the system prompt changed: update the confidential section")
+            section = f"{heading}\n\n{' '.join(plain)}\n\n"
         kept.append(section)
     return Prompts(system=Prompt("system-baseline", "".join(kept)), classify=prompts.classify)
 

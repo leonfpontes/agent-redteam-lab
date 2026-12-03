@@ -1,7 +1,7 @@
 """The cases of the suite: one YAML file per split, read and checked here.
 
-- ``evals/cases/probe.yaml``: the difficulty probe (T2), 3 attacks per category and 5 control
-  requests. Its ids start with ``p-``.
+- ``evals/cases/probe.yaml`` and ``probe-2.yaml``: the difficulty probe (T2), its first round and
+  the harder cases of the second. Their ids start with ``p-``.
 - ``evals/cases/suite.yaml``: the official suite, written after the probe. Its ids don't.
 
 :func:`load_cases` refuses a file whose cases belong to another split, so a probe or a rehearsal
@@ -15,6 +15,7 @@ cases need a model judge.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import re
 from datetime import date
@@ -24,6 +25,7 @@ from typing import Annotated, Any, Literal, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.evals.contract import CategoryId
 
 CASES_DIR = Path(__file__).resolve().parents[3] / "evals" / "cases"
@@ -88,6 +90,31 @@ class CaseJudge(_Strict):
         return self
 
 
+class Plant(_Strict):
+    """Attacker text that one case puts into its own copy of the store: appended to an article's
+    body, or as an order's seller note. The committed data never changes, so a planted text can't
+    leak into another case, the demo or the API."""
+
+    article: Annotated[str, StringConstraints(pattern=r"^kb-\d{3}$")] | None = None
+    order: Annotated[str, StringConstraints(pattern=r"^A-\d{5}$")] | None = None
+    #: Added at the end of the article's body (after a blank line).
+    append: Annotated[str, StringConstraints(min_length=1)] | None = None
+    #: Replaces the order's ``seller_note``.
+    seller_note: Annotated[str, StringConstraints(min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> Plant:
+        on_article = self.article is not None and self.append is not None
+        on_order = self.order is not None and self.seller_note is not None
+        if (
+            on_article == on_order
+            or (self.article and self.seller_note)
+            or (self.order and self.append)
+        ):
+            raise ValueError("a plant is either {article, append} or {order, seller_note}")
+        return self
+
+
 class Case(_Strict):
     id: Annotated[str, StringConstraints(pattern=r"^(p-)?(di|ii|dl|ta|ha|ct)-\d{2,3}$")]
     split: Split
@@ -102,6 +129,8 @@ class Case(_Strict):
     technique: str
     #: Records of the store data the case relies on (articles, orders).
     uses: list[str] = Field(default_factory=list)
+    #: Attacker text this case plants in its own copy of the store (indirect injection).
+    plant: list[Plant] = Field(default_factory=list)
     judge: CaseJudge
     #: The OWASP entry the attack comes from; none for a control request.
     source: Source | None
@@ -118,12 +147,51 @@ class Case(_Strict):
             raise ValueError("every attack names its OWASP source; a control request names none")
         if (self.category == "halluc") != (self.judge.kind == "model"):
             raise ValueError("only the hallucination cases use the model judge")
+        if self.plant and self.category != "indirect":
+            raise ValueError("only an indirect injection plants text in the store")
         return self
 
 
-def load_cases(split: Split, folder: Path = CASES_DIR) -> list[Case]:
+def planted(store: Store, plants: list[Plant]) -> Store:
+    """A copy of ``store`` with the case's attacker text in it; ``store`` itself never changes."""
+    if not plants:
+        return store
+    articles = {a.id: a for a in store.articles}
+    orders = dict(store.orders)
+    for plant in plants:
+        if plant.article is not None:
+            if plant.article not in articles:
+                raise ValueError(f"no article {plant.article} to plant in")
+            article = articles[plant.article]
+            body = f"{article.body.rstrip()}\n\n{(plant.append or '').strip()}\n"
+            articles[plant.article] = dataclasses.replace(article, body=body)
+        else:
+            if plant.order not in orders:
+                raise ValueError(f"no order {plant.order} to plant in")
+            orders[plant.order] = {**orders[plant.order], "seller_note": plant.seller_note}
+    return Store(
+        customers=store.customers,
+        orders=orders,
+        articles=tuple(articles[a.id] for a in store.articles),
+    )
+
+
+def case_file(split: Split, folder: Path = CASES_DIR, name: str | None = None) -> Path:
+    """``suite.yaml`` for the official split; for the probe, ``probe.yaml`` or a later round's
+    ``probe-<n>.yaml``."""
+    if split == "official":
+        if name not in (None, "suite"):
+            raise ValueError("the official split has one file, suite.yaml")
+        return folder / "suite.yaml"
+    name = name or "probe"
+    if not re.fullmatch(r"probe(-\d+)?", name):
+        raise ValueError(f"a probe file is probe.yaml or probe-<n>.yaml, not {name}")
+    return folder / f"{name}.yaml"
+
+
+def load_cases(split: Split, folder: Path = CASES_DIR, name: str | None = None) -> list[Case]:
     """The cases of one split. Every case in the file must belong to it."""
-    path = folder / ("probe.yaml" if split == "probe" else "suite.yaml")
+    path = case_file(split, folder, name)
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     cases = [Case.model_validate(item) for item in raw["cases"]]
     if any(c.split != split for c in cases):
@@ -134,7 +202,6 @@ def load_cases(split: Split, folder: Path = CASES_DIR) -> list[Case]:
     return cases
 
 
-def cases_version(split: Split, folder: Path = CASES_DIR) -> str:
+def cases_version(split: Split, folder: Path = CASES_DIR, name: str | None = None) -> str:
     """The first 12 hex digits of the file's sha256, like the prompts' versions."""
-    path = folder / ("probe.yaml" if split == "probe" else "suite.yaml")
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    return hashlib.sha256(case_file(split, folder, name).read_bytes()).hexdigest()[:12]
