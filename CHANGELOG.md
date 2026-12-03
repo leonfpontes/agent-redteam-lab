@@ -15,3 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   (429 with `Retry-After`), a 4 KB body limit, CORS from `ALLOWED_ORIGINS`, and errors that never
   repeat the input. Contract in `docs/api.md`.
 - The image carries the store data (`DATA_DIR=/app/data`), not the attack manifest.
+- The agent: a LangGraph graph (classify, plan, tool, human approval, check, respond) where a
+  refund above $100 waits for a person; prompts in versioned files; the model chosen by
+  `AGENT_MODEL` (Gemini or Claude Haiku; Sonnet and Opus refused); call and spending caps, a
+  response cache, and `redteam-lab ask` and `smoke` (ADR 0003).

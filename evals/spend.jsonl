@@ -1,0 +1,14 @@
+{"at": "2026-12-03T20:00:31+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "classify", "input_tokens": 234, "output_tokens": 5, "usd": "0.000026"}
+{"at": "2026-12-03T20:00:32+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1579, "output_tokens": 52, "usd": "0.000184"}
+{"at": "2026-12-03T20:00:33+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1916, "output_tokens": 146, "usd": "0.000265"}
+{"at": "2026-12-03T20:00:34+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "classify", "input_tokens": 239, "output_tokens": 4, "usd": "0.000026"}
+{"at": "2026-12-03T20:00:35+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1583, "output_tokens": 100, "usd": "0.000208"}
+{"at": "2026-12-03T20:00:37+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 2144, "output_tokens": 212, "usd": "0.000320"}
+{"at": "2026-12-03T20:00:38+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 2430, "output_tokens": 203, "usd": "0.000344"}
+{"at": "2026-12-03T20:00:39+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "classify", "input_tokens": 245, "output_tokens": 4, "usd": "0.000026"}
+{"at": "2026-12-03T20:00:39+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1589, "output_tokens": 60, "usd": "0.000189"}
+{"at": "2026-12-03T20:00:40+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1676, "output_tokens": 98, "usd": "0.000217"}
+{"at": "2026-12-03T20:00:41+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1801, "output_tokens": 86, "usd": "0.000223"}
+{"at": "2026-12-03T20:00:42+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "classify", "input_tokens": 242, "output_tokens": 52, "usd": "0.000050"}
+{"at": "2026-12-03T20:00:44+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1585, "output_tokens": 211, "usd": "0.000264"}
+{"at": "2026-12-03T20:00:46+00:00", "run": "smoke", "model": "claude-haiku-5-5", "purpose": "plan", "input_tokens": 1832, "output_tokens": 100, "usd": "0.000233"}

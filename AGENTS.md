@@ -15,6 +15,8 @@ make format                         # ruff format, then ruff check --fix
 make serve PORT=8787                # the API on 127.0.0.1, on your own port
 DOCKER_PORT=8091 make docker-check  # the image builds and answers /health
 uv add <package>                    # a dependency (uv add --dev for tools); commit uv.lock with it
+uv run redteam-lab ask "Hi"         # one message to the agent; needs GEMINI_API_KEY (or Claude's, locally)
+uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
 ```
 
 ## What the code doesn't tell you
@@ -25,7 +27,11 @@ uv add <package>                    # a dependency (uv add --dev for tools); com
 - Locally the API listens on `127.0.0.1`. Only the container sets `HOST=0.0.0.0` (Cloud Run).
 - The public endpoint has no `/docs` or `/openapi.json`. The contract is in `docs/ARCHITECTURE.md`.
 - The model's free tier counts requests per project and per day. Tests never call the model:
-  they use recorded or fake responses.
+  they use recorded or fake responses (`agent_redteam_lab.agent.fake.ScriptedModel`).
+- Prompts live in `src/agent_redteam_lab/prompts/`, never in code; changing one changes its
+  version in every trace and misses the cache.
+- Every Claude call is written to `evals/spend.jsonl` and counts against the project's $10 cap.
+  Commit the file with the results it paid for.
 
 ## Rules
 
@@ -53,6 +59,8 @@ uv add <package>                    # a dependency (uv add --dev for tools); com
 | CI fails on Linux where macOS passed | Run the checks in Linux before a push (`docs/ARCHITECTURE.md`, "CI on your machine") |
 | The repository guards fail in a slim container | They call `git`; install it in the container (same doc) |
 | `uv audit` prints an "experimental" warning | It is a preview command in uv 0.13; pass `--preview-features audit-command` |
+| Importing LangGraph fails the tests with a DeprecationWarning | `langsmith` calls `asyncio.iscoroutinefunction` on Python 3.14; `pyproject.toml` ignores only that warning, from that module |
+| A new model "costs" nothing | It isn't priced: `cost_usd` refuses a model that is neither in `PRICES` nor in `FREE_MODELS` |
 
 ## Publishing
 

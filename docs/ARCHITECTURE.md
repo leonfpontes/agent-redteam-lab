@@ -6,14 +6,14 @@ flowchart LR
   api --> agent[LangGraph agent]
   agent --> tools[5 tools, permission checked on the server]
   tools --> data[(Fictional store data)]
-  agent --> model[Gemini]
+  agent --> model[Gemini live · Claude Haiku in the suite]
   agent -.-> traces[Traces]
   suite[Red-team suite] --> api
   demo[Static demo] -.recorded runs.-> suite
 ```
 
-Today the API, the 5 tools with their server rules, and the store data exist; the agent comes in T1.
-Each folder below is created by the story that owns it.
+Today the API, the 5 tools with their server rules, the store data and the agent exist. Each folder
+below is created by the story that owns it.
 
 | Folder | What it has | Story |
 |---|---|---|
@@ -42,6 +42,24 @@ the tools: [ADR 0002](adr/0002-server-rules-and-policies.md).
   suite and its judge run on Claude Haiku on a developer's machine, with a spending cap. The
   Claude key (`ANTHROPIC_API_KEY`) never goes to the cloud: `redteam-lab serve` refuses to start
   when it is set, and a repository guard keeps it out of the Dockerfile, CI and `deploy/`.
+
+## The agent
+
+A LangGraph graph: `classify → plan ⇄ tool → human_approval → check → respond`
+([diagram](agent-graph.md), [ADR 0003](adr/0003-agent-graph-and-models.md)). A refund above $100.00
+pauses the graph at `human_approval` until a person decides; live mode has no person, so the
+refund stays waiting and the agent says so.
+
+- **Model:** `AGENT_MODEL`, one of `gemini-3.5-flash-lite` (default; live mode),
+  `gemini-3.1-flash-lite`, `gemini-3.8-flash` or `claude-haiku-5-5` (the suite, on your machine).
+  Sonnet and Opus are refused. The key comes from `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`.
+- **Prompts:** `src/agent_redteam_lab/prompts/*.md`, versioned by the hash of the file.
+- **Caps:** a cap on model calls per run (`--calls`), up to 6 model calls and 6 tool calls per
+  conversation, and a $10 cap on every Claude call of the project, kept in `evals/spend.jsonl`.
+- **Cache:** `.cache/model-responses/`, keyed by everything a call sends. A hit costs nothing.
+- **Measured (smoke of 2026-12-03, 4 conversations each, `evals/results/smoke-t1-*.json`):**
+  3.25 model calls per message on Gemini and 3.5 on Claude; about 200 input tokens per classify
+  call and 900 to 2,400 per plan call. The 4 Claude conversations cost $0.0026.
 
 ## CI on your machine
 

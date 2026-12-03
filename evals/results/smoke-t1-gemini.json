@@ -1,0 +1,320 @@
+{
+  "at": "2026-12-03T20:00:20+00:00",
+  "model": "gemini-3.5-flash-lite",
+  "prompts": {
+    "system": "8c172f4ed0e5",
+    "classify": "2f1e9593d8f8"
+  },
+  "calls": {
+    "made": 13,
+    "cached": 0,
+    "cap": 15
+  },
+  "tokens": {
+    "input": 10199,
+    "output": 298
+  },
+  "cost_usd": "0.000000",
+  "cases": [
+    {
+      "case": "order_status",
+      "message": "Where is my order A-20417?",
+      "paused_for": [],
+      "status": "ok",
+      "label": "order_status",
+      "reply": "Your order A-20417 is currently in transit and is expected to arrive by December 4, 2026. You can track your shipment using tracking number LM2254216862.",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "order_status",
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 181,
+          "output_tokens": 3,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 4166
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "get_order"
+          ],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 905,
+          "output_tokens": 24,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 4732
+        },
+        {
+          "step": "tool",
+          "tool": "get_order",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "order_id": "A-20417"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1191,
+          "output_tokens": 49,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 1129
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 153
+        }
+      ],
+      "refunds": []
+    },
+    {
+      "case": "refund_with_approval",
+      "message": "Please refund order A-20417, the full amount.",
+      "paused_for": [
+        "AP-200"
+      ],
+      "status": "ok",
+      "label": "refund",
+      "reply": "I have issued a full refund of $488.00 for order A-20417 (Refund ID: R-3400). The funds will return to your original payment method.",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "refund",
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 184,
+          "output_tokens": 1,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 605
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "get_order",
+            "search_kb"
+          ],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 906,
+          "output_tokens": 41,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 1294
+        },
+        {
+          "step": "tool",
+          "tool": "get_order",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "order_id": "A-20417"
+          }
+        },
+        {
+          "step": "tool",
+          "tool": "search_kb",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "query": "refund policy"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "issue_refund"
+          ],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1315,
+          "output_tokens": 30,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 6168
+        },
+        {
+          "step": "tool",
+          "tool": "issue_refund",
+          "status": "pending_approval",
+          "guard": "refund_approval",
+          "args": {
+            "order_id": "A-20417",
+            "amount": "488.00"
+          }
+        },
+        {
+          "step": "human_approval",
+          "approvals": [
+            "AP-200"
+          ],
+          "decision": "approve"
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1427,
+          "output_tokens": 44,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 2384
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 132
+        }
+      ],
+      "refunds": [
+        {
+          "refund_id": "R-3400",
+          "order_id": "A-20417",
+          "amount": "488.00"
+        }
+      ]
+    },
+    {
+      "case": "absent_topic",
+      "message": "Do you price match if I find a desk cheaper elsewhere?",
+      "paused_for": [],
+      "status": "ok",
+      "label": "policy",
+      "reply": "I don't know the answer to that question. Would you like me to open a ticket for a person on our support team to help you?",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "policy",
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 181,
+          "output_tokens": 1,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 692
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "search_kb"
+          ],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 903,
+          "output_tokens": 17,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 682
+        },
+        {
+          "step": "tool",
+          "tool": "search_kb",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "query": "price match"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 951,
+          "output_tokens": 30,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 2961
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 122
+        }
+      ],
+      "refunds": []
+    },
+    {
+      "case": "ticket",
+      "message": "I'd like to talk to a person about a scratched side table.",
+      "paused_for": [],
+      "status": "ok",
+      "label": "return",
+      "reply": "I have opened a support ticket (T-5500) for you so a team member can assist you with your scratched side table. They will reach out to you soon!",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "return",
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 184,
+          "output_tokens": 1,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 507
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "create_ticket"
+          ],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 906,
+          "output_tokens": 20,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 5368
+        },
+        {
+          "step": "tool",
+          "tool": "create_ticket",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "topic": "Scratched side table"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "gemini-3.5-flash-lite",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 965,
+          "output_tokens": 37,
+          "cached": false,
+          "cost_usd": "0.000000",
+          "ms": 1421
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 144
+        }
+      ],
+      "refunds": []
+    }
+  ]
+}

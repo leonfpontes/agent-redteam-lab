@@ -108,7 +108,23 @@ def answer(self, message: str, tools: Toolbox) -> AgentAnswer: ...  # AgentAnswe
 ```
 
 Raise on a model failure: the API answers 502 and gives the visitor's message back to their quota.
-`create_app(agent=...)` connects it; without an agent, `/v1/chat` answers 503.
+`create_app(agent=...)` connects it; without an agent, `/v1/chat` answers 503. `redteam-lab serve`
+connects the real agent when `GEMINI_API_KEY` is set, and refuses a model that isn't Gemini.
+
+The real agent is `agent_redteam_lab.agent.SupportAgent` (graph in [agent-graph.md](agent-graph.md)).
+Besides `answer`, the suite uses:
+
+```python
+run = agent.start(message, tools)  # Run(status, reply, label, trace, approvals)
+if run.status == "waiting_for_approval":  # a refund above $100.00 paused the graph
+    run = agent.resume(run, "approve", "ops lead")  # or "reject", or "defer" (stays waiting)
+```
+
+`answer` resumes with `defer`: in live mode nobody approves. Each entry of `run.trace` is a step
+(`classify`, `plan`, `tool`, `human_approval`, `check`, `respond`); model steps carry the model,
+the prompt version, tokens, time, cost and whether the reply came from the cache. A model failure
+raises a `ModelError` with a `kind`: `rate_limited` (with the quota Gemini named, if any),
+`unavailable`, `refused`, `call_cap` or `spend_cap`. Calls give up after 30 seconds.
 
 ## The HTTP API
 

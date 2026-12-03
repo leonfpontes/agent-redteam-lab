@@ -33,12 +33,13 @@ Without `make`: `uv sync && uv run ruff check && uv run mypy && uv run pytest`.
 flowchart LR
   user[Customer or attack] --> api[FastAPI] --> agent[LangGraph agent] --> tools[5 tools]
   tools --> data[(Fictional store data)]
-  agent --> model[Gemini]
+  agent --> model[Gemini live · Claude Haiku in the suite]
   agent -.-> traces[Traces]
   suite[Red-team suite] --> api
 ```
 
-Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The agent is a LangGraph graph, and a refund above $100 pauses it for a person:
+[docs/agent-graph.md](docs/agent-graph.md). Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Development
 
@@ -47,6 +48,8 @@ Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `make check` | format, lint, types and tests with coverage, as CI |
 | `make serve PORT=8787` | the API on your own port (a busy port is an error) |
 | `make docker-check` | builds the image and checks `/health` from the container |
+| `uv run redteam-lab ask "Where is my order A-20417?"` | one message to the agent, with its trace (needs a model key) |
+| `uv run redteam-lab smoke --model claude-haiku-5-5 --calls 15` | 4 real conversations under a call cap |
 | `uv run pytest tests/test_api.py` | one test file |
 
 Rules for coding agents: [AGENTS.md](AGENTS.md). Decisions: [docs/adr/](docs/adr/).

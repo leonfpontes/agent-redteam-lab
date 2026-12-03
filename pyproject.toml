@@ -8,7 +8,10 @@ license-files = ["LICENSE"]
 authors = [{ name = "Leonardo Pontes" }]
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "anthropic>=2.17.0",
     "fastapi>=0.165.1",
+    "google-genai>=3.7.0",
+    "langgraph>=1.2.25",
     "pydantic>=2.13",
     "tzdata>=2026.6",
     "uvicorn>=0.55.0",
@@ -51,7 +54,12 @@ python_version = "3.14"
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 # A deprecation in a dependency fails the tests now, not on the next upgrade.
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # langsmith (pulled in by LangGraph) calls asyncio.iscoroutinefunction, deprecated in Python
+    # 3.14, when it is imported. Only that call, only in that module.
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith._internal._beta_decorator",
+]
 
 [tool.coverage.run]
 source = ["agent_redteam_lab"]

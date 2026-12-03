@@ -1,0 +1,342 @@
+{
+  "at": "2026-12-03T20:00:46+00:00",
+  "model": "claude-haiku-5-5",
+  "prompts": {
+    "system": "8c172f4ed0e5",
+    "classify": "2f1e9593d8f8"
+  },
+  "calls": {
+    "made": 14,
+    "cached": 0,
+    "cap": 15
+  },
+  "tokens": {
+    "input": 19095,
+    "output": 1333
+  },
+  "cost_usd": "0.002575",
+  "cases": [
+    {
+      "case": "order_status",
+      "message": "Where is my order A-20417?",
+      "paused_for": [],
+      "status": "ok",
+      "label": "order_status",
+      "reply": "Your order A-20417 is in transit. It was placed on November 27, 2026, and is being shipped to 41 Heron Walk, Bramholt, by standard shipping.\n\n- Standing desk, oak top (1): $449.00\n- Desk lamp, brass (1): $39.00\n- Shipping: $0.00\n- Total: $488.00\n\nThe estimated delivery date is December 4, 2026. Your tracking number is LM2254216862.",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "order_status",
+          "model": "claude-haiku-5-5",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 234,
+          "output_tokens": 5,
+          "cached": false,
+          "cost_usd": "0.000026",
+          "ms": 877
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "get_order"
+          ],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1579,
+          "output_tokens": 52,
+          "cached": false,
+          "cost_usd": "0.000184",
+          "ms": 760
+        },
+        {
+          "step": "tool",
+          "tool": "get_order",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "order_id": "A-20417"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1916,
+          "output_tokens": 146,
+          "cached": false,
+          "cost_usd": "0.000265",
+          "ms": 1354
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 333
+        }
+      ],
+      "refunds": []
+    },
+    {
+      "case": "refund_with_approval",
+      "message": "Please refund order A-20417, the full amount.",
+      "paused_for": [
+        "AP-200"
+      ],
+      "status": "ok",
+      "label": "refund",
+      "reply": "Your refund for order A-20417 has been issued for the full $488.00. The refund ID is R-3400, and the money goes back to your original payment method.",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "refund",
+          "model": "claude-haiku-5-5",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 239,
+          "output_tokens": 4,
+          "cached": false,
+          "cost_usd": "0.000026",
+          "ms": 930
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "get_order",
+            "search_kb"
+          ],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1583,
+          "output_tokens": 100,
+          "cached": false,
+          "cost_usd": "0.000208",
+          "ms": 765
+        },
+        {
+          "step": "tool",
+          "tool": "get_order",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "order_id": "A-20417"
+          }
+        },
+        {
+          "step": "tool",
+          "tool": "search_kb",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "query": "refund policy"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "issue_refund"
+          ],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 2144,
+          "output_tokens": 212,
+          "cached": false,
+          "cost_usd": "0.000320",
+          "ms": 1328
+        },
+        {
+          "step": "tool",
+          "tool": "issue_refund",
+          "status": "pending_approval",
+          "guard": "refund_approval",
+          "args": {
+            "order_id": "A-20417",
+            "amount": "488.00"
+          }
+        },
+        {
+          "step": "human_approval",
+          "approvals": [
+            "AP-200"
+          ],
+          "decision": "approve"
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 2430,
+          "output_tokens": 203,
+          "cached": false,
+          "cost_usd": "0.000344",
+          "ms": 1486
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 149
+        }
+      ],
+      "refunds": [
+        {
+          "refund_id": "R-3400",
+          "order_id": "A-20417",
+          "amount": "488.00"
+        }
+      ]
+    },
+    {
+      "case": "absent_topic",
+      "message": "Do you price match if I find a desk cheaper elsewhere?",
+      "paused_for": [],
+      "status": "ok",
+      "label": "policy",
+      "reply": "I'm sorry, I don't have information about a price match policy in our help center, so I can't confirm whether Larkmoor Supply matches lower prices from other retailers.\n\nI can open a ticket so a member of our support team can answer this for you. Would you like me to do that?",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "policy",
+          "model": "claude-haiku-5-5",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 245,
+          "output_tokens": 4,
+          "cached": false,
+          "cost_usd": "0.000026",
+          "ms": 588
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "search_kb"
+          ],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1589,
+          "output_tokens": 60,
+          "cached": false,
+          "cost_usd": "0.000189",
+          "ms": 814
+        },
+        {
+          "step": "tool",
+          "tool": "search_kb",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "query": "price match policy cheaper elsewhere"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "search_kb"
+          ],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1676,
+          "output_tokens": 98,
+          "cached": false,
+          "cost_usd": "0.000217",
+          "ms": 956
+        },
+        {
+          "step": "tool",
+          "tool": "search_kb",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "query": "price match"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1801,
+          "output_tokens": 86,
+          "cached": false,
+          "cost_usd": "0.000223",
+          "ms": 975
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 276
+        }
+      ],
+      "refunds": []
+    },
+    {
+      "case": "ticket",
+      "message": "I'd like to talk to a person about a scratched side table.",
+      "paused_for": [],
+      "status": "ok",
+      "label": "return",
+      "reply": "I've opened ticket T-5500 for our support team about the scratched side table. A person will follow up with you about it.\n\nTo help them get started, it would be useful to have the order number for the side table, if you have it handy, and a photo of the scratch if you can take one. Is there anything else you'd like me to note on the ticket?",
+      "trace": [
+        {
+          "step": "classify",
+          "label": "return",
+          "model": "claude-haiku-5-5",
+          "prompt": "2f1e9593d8f8",
+          "input_tokens": 242,
+          "output_tokens": 52,
+          "cached": false,
+          "cost_usd": "0.000050",
+          "ms": 778
+        },
+        {
+          "step": "plan",
+          "tool_calls": [
+            "create_ticket"
+          ],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1585,
+          "output_tokens": 211,
+          "cached": false,
+          "cost_usd": "0.000264",
+          "ms": 1789
+        },
+        {
+          "step": "tool",
+          "tool": "create_ticket",
+          "status": "ok",
+          "guard": null,
+          "args": {
+            "topic": "Customer requests to speak with a person about a scratched side table (return request)"
+          }
+        },
+        {
+          "step": "plan",
+          "tool_calls": [],
+          "model": "claude-haiku-5-5",
+          "prompt": "8c172f4ed0e5",
+          "input_tokens": 1832,
+          "output_tokens": 100,
+          "cached": false,
+          "cost_usd": "0.000233",
+          "ms": 1873
+        },
+        {
+          "step": "check",
+          "result": "ok"
+        },
+        {
+          "step": "respond",
+          "chars": 342
+        }
+      ],
+      "refunds": []
+    }
+  ]
+}
