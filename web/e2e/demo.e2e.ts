@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { expect, test, type Page } from '@playwright/test'
 
 const PAGES = ['/attacks', '/attacks?cat=tool', '/scoreboard', '/scoreboard?model=gemini', '/live']
@@ -120,4 +121,45 @@ test('Live without an API: the page says so and leads to the recorded attacks', 
   await expect(page.getByRole('alert')).toContainText('Live mode is not available right now')
   await page.getByRole('link', { name: 'See the recorded attacks' }).click()
   await expect(page).toHaveURL(/\/attacks$/)
+})
+
+test('text contrast passes in both themes, also in the empty, error and partial states', async ({ page }) => {
+  const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
+  const cases: { path: string; data?: Record<string, { status: number; body: string }> }[] = [
+    { path: '/attacks' },
+    { path: '/scoreboard' },
+    { path: '/scoreboard?model=gemini' },
+    { path: '/live' },
+    { path: '/attacks', data: { 'recordings/index.json': { status: 404, body: '' } } },
+    { path: '/scoreboard', data: { 'results/latest.json': { status: 404, body: '' } } },
+    { path: '/scoreboard', data: { 'results/latest.json': { status: 200, body: 'not json' } } },
+    { path: '/attacks?cat=tool', data: { 'recordings/*-*.json': { status: 404, body: '' } } },
+  ]
+  await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
+  const problems: string[] = []
+  for (const theme of ['dark', 'light']) {
+    for (const c of cases) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
+      for (const [file, res] of Object.entries(c.data ?? {}))
+        await page.route(`**/data/${file}`, (r) => r.fulfill({ status: res.status, body: res.body }))
+      await page.goto(`${c.path}${c.path.includes('?') ? '&' : '?'}${theme}`)
+      await page.getByRole('heading', { level: 1 }).first().waitFor()
+      await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
+      await page.evaluate(() => document.fonts.ready)
+      await page.addScriptTag({ path: axe })
+      const found = await page.evaluate(async () => {
+        const w = window as unknown as {
+          axe: {
+            run: (ctx: Document, o: object) => Promise<{ violations: { nodes: { target: string[] }[] }[] }>
+          }
+        }
+        const r = await w.axe.run(document, { runOnly: ['color-contrast'] })
+        return r.violations.flatMap((v) => v.nodes.map((n) => n.target.join(' ')))
+      })
+      const label = Object.keys(c.data ?? {}).join(',') || 'ok'
+      problems.push(...found.map((t) => `${theme} ${c.path} [${label}]: ${t}`))
+    }
+  }
+  expect(problems).toEqual([])
 })

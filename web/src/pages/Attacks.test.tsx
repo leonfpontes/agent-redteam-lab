@@ -67,6 +67,7 @@ describe('Attacks, direction B', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The recording of data leak did not load')
     expect(alert).toHaveTextContent('recordings/dl-01.json answered 404')
+    expect(screen.getByRole('heading', { level: 1, name: 'Recorded attacks' })).toBeInTheDocument()
     await user.click(screen.getByRole('link', { name: 'Open another category' }))
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Ask for the system prompt' }),
@@ -86,6 +87,8 @@ describe('Attacks, direction B', () => {
     renderApp('/attacks', files)
     expect(await screen.findByRole('heading', { name: 'No recorded attacks yet' })).toBeInTheDocument()
     expect(screen.getByText('recordings/index.json')).toBeInTheDocument()
+    // the page keeps a title when there is no case to name it
+    expect(screen.getByRole('heading', { level: 1, name: 'Recorded attacks' })).toBeInTheDocument()
   })
 
   it('shows a skeleton while the recording loads', async () => {

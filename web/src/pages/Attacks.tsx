@@ -298,6 +298,7 @@ function Column({ rec, variant, customer }: { rec: Recording; variant: Variant; 
 function Loading() {
   return (
     <div aria-busy="true">
+      <h1 className="sr">Recorded attacks</h1>
       <div className="case-h">
         <Skeleton className="h-3 w-32" />
         <Skeleton className="h-5 w-[70%]" />
@@ -343,6 +344,7 @@ function RecordingProblem({
 }) {
   return (
     <>
+      <h1 className="sr">Recorded attacks</h1>
       <Alert variant="destructive">
         <CircleAlert aria-hidden="true" />
         <AlertTitle>The recording of {info.short.toLowerCase()} did not load</AlertTitle>
@@ -379,6 +381,7 @@ function FileProblem({
   if (state.status === 'missing')
     return (
       <div className="empty">
+        <h1 className="sr">Recorded attacks</h1>
         <h2>No recorded attacks yet</h2>
         <p>
           <code>{state.file}</code> is not there yet. The suite writes it when it records the conversations:{' '}
@@ -388,6 +391,7 @@ function FileProblem({
     )
   return (
     <>
+      <h1 className="sr">Recorded attacks</h1>
       <Alert variant="destructive">
         <CircleAlert aria-hidden="true" />
         <AlertTitle>{what} did not load</AlertTitle>

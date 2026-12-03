@@ -1534,13 +1534,13 @@ h3 {
 .page-h h1 {
   font-weight: 600;
 }
-/* Links inside a sentence are underlined (Atlas writing rules); buttons and tabs have their own look. */
-.note a,
-.intro a,
-footer.site p a,
-.empty a,
+/* Links inside a sentence are underlined (Atlas writing rules); buttons and tabs (data-slot) keep their own look. */
+.note a:not([data-slot]),
+.intro a:not([data-slot]),
+footer.site p a:not([data-slot]),
+.empty a:not([data-slot]),
 .side a:not([data-slot]),
-.src a {
+.src a:not([data-slot]) {
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
