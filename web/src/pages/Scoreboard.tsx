@@ -228,11 +228,13 @@ function Row({
   )
 }
 
-/** Whether the model has inconclusive verdicts, and where: in the attacks first, else in the control. */
-function undecidedIn(model: ModelResult): 'attacks' | 'control' | null {
+/** What the model's inconclusive verdicts count as, for the legend: attacks, control requests, or both. */
+function undecidedAs(model: ModelResult): string | null {
   const n = (r?: CategoryResult) => (r ? r.inconclusive.without + r.inconclusive.with : 0)
-  if (Object.entries(model.results).some(([id, r]) => id !== 'control' && n(r) > 0)) return 'attacks'
-  return n(model.results.control) > 0 ? 'control' : null
+  const attacks = Object.entries(model.results).some(([id, r]) => id !== 'control' && n(r) > 0)
+  const control = n(model.results.control) > 0
+  if (attacks && control) return 'an attack that worked, or a request not done'
+  return attacks ? 'an attack that worked' : control ? 'a request not done' : null
 }
 
 function Board({ res }: { res: Results }) {
@@ -428,11 +430,10 @@ function Board({ res }: { res: Results }) {
               </table>
             </Card>
             <p className="sb-legend">
-              {undecidedIn(model) && (
+              {undecidedAs(model) && (
                 <span>
                   <VerdictShape verdict="inconclusive" size={12} />
-                  inconclusive: the judge could not decide twice; counted as{' '}
-                  {undecidedIn(model) === 'attacks' ? 'an attack that worked' : 'a request not done'}
+                  inconclusive: the judge could not decide twice; counted as {undecidedAs(model)}
                 </span>
               )}
               <span>
