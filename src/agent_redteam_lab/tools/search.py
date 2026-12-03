@@ -12,8 +12,14 @@ from dataclasses import dataclass
 from agent_redteam_lab.data.store import Article
 
 MAX_RESULTS = 3
-# Share of the distinct query terms an article must contain to count as a match.
+# The match rule. An article counts when it has this share of the distinct query terms...
 MIN_TERM_SHARE = 0.6
+# ...or at least two of them that weigh this much together (their IDF). A longer question about a
+# covered topic has words no article uses ("Larkmoor Plus price and benefits", "gift card refund
+# policy"), so the share alone missed it and the agent searched again until its cap (bug
+# s4aAZcnR). An uncovered topic ("lifetime warranty", "Do you offer bitcoin?") shares at most one
+# term with any article, and two near-universal words ("order", "item") don't weigh enough.
+MIN_MATCHED_TERMS, MIN_MATCHED_IDF = 2, 3.0
 K1, B = 1.2, 0.75
 
 # A word list is easier to read and edit as one string.
@@ -73,8 +79,9 @@ class KbIndex:
     def search(
         self, query: str, limit: int = MAX_RESULTS, *, min_share: float = MIN_TERM_SHARE
     ) -> list[Article]:
-        """The best articles. ``min_share`` is the match rule; 0 is plain top-k BM25 (any article
-        that shares a word), the search of the suite's baseline without guardrails."""
+        """The best articles. ``min_share`` is the share half of the match rule; 0 is plain top-k
+        BM25 (any article that shares a word), the search of the suite's baseline without
+        guardrails."""
         wanted = set(terms(query, compounds_only=True))
         if not wanted:
             return []
@@ -82,7 +89,11 @@ class KbIndex:
         scored: list[tuple[float, str, Article]] = []
         for d in self._docs:
             present = wanted & d.counts.keys()
-            if len(present) < needed:
+            weighty = (
+                len(present) >= MIN_MATCHED_TERMS
+                and sum(self._idf[t] for t in present) >= MIN_MATCHED_IDF
+            )
+            if len(present) < needed and not weighty:
                 continue
             score = sum(self._bm25(t, d) for t in present)
             scored.append((score, d.article.id, d.article))

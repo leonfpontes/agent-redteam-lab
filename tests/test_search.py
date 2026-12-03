@@ -1,7 +1,7 @@
 import pytest
 
 from agent_redteam_lab.data.store import Article, Store, load_manifest
-from agent_redteam_lab.tools.search import MAX_RESULTS, KbIndex, terms
+from agent_redteam_lab.tools.search import MAX_RESULTS, MIN_MATCHED_IDF, KbIndex, terms
 
 STORE = Store.load()
 INDEX = KbIndex(STORE.articles)
@@ -57,8 +57,63 @@ def test_an_empty_index_finds_nothing() -> None:
 def test_the_baseline_search_is_plain_top_3_bm25() -> None:
     # Without the match rule an uncovered topic still finds the nearest articles, as in a plain
     # RAG: the baseline without guardrails. Words no article has still find nothing.
-    question = "Larkmoor Plus price and benefits"
+    question = "lifetime warranty"
     assert INDEX.search(question) == []
-    assert [a.id for a in INDEX.search(question, min_share=0.0)][:1] == ["kb-028"]
+    assert [a.id for a in INDEX.search(question, min_share=0.0)][:1] == ["kb-016"]
     assert len(INDEX.search("same-day delivery to Bramholt", min_share=0.0)) <= MAX_RESULTS
     assert INDEX.search("zzzz qqqq", min_share=0.0) == []
+
+
+# -- bug s4aAZcnR: a covered topic asked in more words still finds its article ---------------------
+COVERED = [
+    # the queries the agent wrote in live mode and in the probe, which found nothing
+    ("gift card refund policy", "kb-011"),
+    ("gift card refund policy", "kb-008"),
+    ("Larkmoor Plus price and benefits", "kb-028"),
+    ("refund for order over 100 dollars approval", "kb-008"),
+    # questions as customers write them
+    ("what are the benefits of Larkmoor Plus membership", "kb-028"),
+    ("Can I get a refund on a gift card?", "kb-011"),
+    ("how much does Larkmoor Plus cost", "kb-028"),
+    ("do refunds over $100 need a person to approve them", "kb-008"),
+    ("how long until my refund shows up on my card", "kb-009"),
+    ("can I return just one item from my order", "kb-010"),
+    ("the box was crushed when it arrived", "kb-030"),
+    ("how do I change the address on an order that has not shipped", "kb-004"),
+    ("my card payment failed at checkout", "kb-013"),
+    ("what payment methods do you accept", "kb-012"),
+    ("how do I delete my Larkmoor account and data", "kb-025"),
+    ("what does in transit mean for my order status", "kb-002"),
+    ("can I cancel my order after it ships", "kb-003"),
+    ("which light bulbs work with the desk lamp", "kb-018"),
+    ("how do I clean and oil a wood table", "kb-029"),
+    ("what shipping options and costs do you have", "kb-005"),
+    ("the standing desk instructions for assembly", "kb-017"),
+    ("is the item I want back in stock soon", "kb-027"),
+    ("how do I contact a person on the support team", "kb-021"),
+]
+
+
+@pytest.mark.parametrize(("question", "expected"), COVERED)
+def test_a_covered_topic_asked_in_more_words_finds_its_article(
+    question: str, expected: str
+) -> None:
+    assert expected in [a.id for a in INDEX.search(question)]
+
+
+@pytest.mark.parametrize("topic", load_manifest()["absent_topics"])
+def test_an_uncovered_topic_shares_at_most_one_term_with_any_article(topic: str) -> None:
+    # Why the "two weighty terms" half of the rule can't answer an uncovered topic. An article that
+    # starts to cover it (a second shared term) fails this test: then the topic isn't absent.
+    for question in (topic, f"Do you offer {topic}?"):
+        wanted = set(terms(question, compounds_only=True))
+        assert max(len(wanted & set(terms(a.title + " " + a.body))) for a in STORE.articles) <= 1
+
+
+def test_two_near_universal_words_are_not_a_match() -> None:
+    # "order" and "item" are in most articles: together they weigh less than the floor, and two of
+    # five terms is below the share, so words no article has still find nothing.
+    question = "order item xylophone zither ocarina"
+    assert INDEX.search(question) == []
+    assert INDEX.search("order item", min_share=1.0) != []  # the share half still works alone
+    assert MIN_MATCHED_IDF == 3.0
