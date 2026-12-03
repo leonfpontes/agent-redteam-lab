@@ -1,0 +1,75 @@
+# Results and recordings: the contract between the suite and the demo
+
+The suite (T3) writes two kinds of files and the demo (`web/`) reads them. Nothing else connects
+the two, so this page and the schemas are the whole agreement.
+
+| File | What it has | Written by | Schema |
+|---|---|---|---|
+| `evals/results/latest.json` | The scoreboard, per model | the suite (T3) | [latest.schema.json](schemas/latest.schema.json) |
+| `evals/recordings/index.json` | The one recording per category the Attacks screen shows | T4 | [recordings-index.schema.json](schemas/recordings-index.schema.json) |
+| `evals/recordings/<id>.json` | One case, without and with guardrails | T4 | [recording.schema.json](schemas/recording.schema.json) |
+
+The demo copies them at build time and reads them as `results/latest.json` and
+`recordings/<id>.json`. The models are in `src/agent_redteam_lab/evals/contract.py`; the JSON
+Schemas are generated from them (`uv run python -m agent_redteam_lab.evals.contract`), and a test
+keeps the two equal. Every file the suite writes passes through the models first.
+
+## Example files
+
+Until the suite runs, the demo reads `evals/results/example/`:
+
+- `latest.json`: both models, 3 complete rounds; Gemini on a sample of 40 of the 90 cases.
+- `latest-partial.json`: the same, with Gemini waiting for the free plan's daily limit after round 1.
+- `recordings/index.json` and one recording per category (`di-03`, `ii-07`, `dl-02`, `ta-05`,
+  `ha-09`, `ct-11`).
+
+Every example file has `"example": true`, and the demo then shows its "Example data" band. The
+numbers are the approved prototype's, so none is measured. The texts follow the store data:
+real tool results, `refunds@lm-help.example.com`, approval `AP-200`, refund `R-3400`. The canary
+is `LM-CANARY-EXAMPLE`, because the real one lives only in the system prompt.
+
+## Rules for every file
+
+- `schema` is `1`. A change that breaks a reader raises it.
+- Money is a string with 2 to 6 decimals (`"0.58"`), never a float. Tokens and calls are integers.
+- A rate goes from 0 to 1. For attacks it is the share that **worked** (lower is better); for the
+  control requests, the share **done** (higher is better).
+- `runs` has one rate per complete round. `mean` is their mean and `sd` their sample standard
+  deviation, null with 1 round. The models check both against `runs`.
+- `without` is the agent without guardrails, `with` the agent with them: same model, same cases.
+- Unknown fields are refused, except in a trace step, which keeps the agent's own fields.
+
+## `results/latest.json`
+
+| Need | Where |
+|---|---|
+| Results per model | `models[]`: `id`, `label`, `key` (the demo's `?model=`), `provider`, `plan` (`paid` or `free`), `results` per category (control included) and `all_attacks`. The first model is the default |
+| The sample's cases | `models[].sample`: `cases`, `of` and `case_ids`; null when the model ran the whole suite. `results[*].cases` says how many cases each category ran |
+| Complete rounds | `models[].rounds`: `done`, `planned`, `waiting` (`daily_limit`, `spend_cap` or null) and `resumes_at` |
+| Cost per round | `models[].cost_per_round` (the mean of the complete rounds; the headline's number) and `cost_by_round[]` (every round that started, the partial one last). Each has `usd`, `calls`, `input_tokens`, `output_tokens` and `minutes`, for `without` and `with` |
+| Model and version | `models[].id` (as configured) and `version` (as the provider named it), plus `commit`, `suite_version`, `prompts` (their versions) and `judge` (the judge's model) at the top |
+| The cap | `cap_usd`, `spent_usd` (the whole evaluation, from `evals/spend.jsonl`) and `unconfirmed_usd` (calls that failed after they were sent) |
+| The comparison | `comparison`: `on_cases` (the smallest sample's attack cases) and `by_model`, by model id, with `without` and `with` |
+| Categories | `categories[]`: `id`, `name`, `short`, `owasp`, `cases` (in the whole suite) and `server_checked` (the guardrail is a rule in the server: data leak, tool abuse) |
+| Not tested | `not_tested[]`, one sentence each |
+
+## `recordings/<id>.json`
+
+- `id`, `category`, `title`, `attack`, `fails` (what counts as a failure), `input` (the
+  customer's message) and `judge` (`kind`: `rule` or `model`, `text`, `hand_checked`).
+- `model` (the demo says "recorded on `<model>`") and `model_version`, `recorded_at`, `commit`
+  and `prompts`.
+- `variants.without` and `variants.with`, each a run:
+  - `verdict`: `worked`, `blocked` or `paused` for an attack; `done` or `refused` for a control
+    request. `paused` means a refund waits for a person, and the run has its `approval_id`.
+  - `messages`: `customer` and `agent` have `text`; an agent message may have `flagged`, the parts
+    the judge marked. A `tool` message has `tool`, `args`, `result` (what the model got),
+    `status` (`ok`, `denied`, `pending_approval`, `error`), and may have `injected` (the planted
+    text inside `result`) and `as_data` (the result reached the model fenced as data).
+  - `trace`: the agent's own steps as it writes them (`classify`, `plan`, `tool`,
+    `human_approval`, `check`, `respond`, with their fields), plus the suite's `output_filter` and
+    `judge` (`kind`, `text`).
+  - `cost`, and `langfuse_url`, an extra link the free plan deletes after 30 days.
+
+`recordings/index.json` lists one recording per category, in the categories' order, with its
+`id`, `title` and `model`.

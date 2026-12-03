@@ -283,3 +283,27 @@ def test_a_ledger_line_that_would_raise_the_budget_stops_everything(
     ledger.path.write_text(json.dumps({"usd": "1"}) + "\n" + json.dumps({"usd": usd}) + "\n")
     with pytest.raises(ValueError, match="line 2: usd must be a positive amount"):
         ledger.reserve(Decimal("0.01"))
+
+
+def test_only_one_paid_run_at_a_time(tmp_path: Path) -> None:
+    # Reservations live in one process's memory: a second paid run could pass the cap too.
+    from agent_redteam_lab.agent.metering import PaidRunBusy
+
+    first = SpendLedger(tmp_path / "spend.jsonl", "10", exclusive=True)
+    with pytest.raises(PaidRunBusy, match="another paid run"):
+        SpendLedger(tmp_path / "spend.jsonl", "10", exclusive=True)
+    SpendLedger(tmp_path / "spend.jsonl", "10").spent()  # reading needs no lock
+    first.close()
+    SpendLedger(tmp_path / "spend.jsonl", "10", exclusive=True).close()
+
+
+def test_a_second_paid_command_stops_with_a_clear_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agent_redteam_lab.__main__ import main
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-never-printed-0042")
+    held = SpendLedger(tmp_path / "spend.jsonl", "10", exclusive=True)  # the conftest's path
+    assert main(["ask", "Hi", "--model", HAIKU]) == 2
+    assert "another paid run" in capsys.readouterr().err
+    held.close()

@@ -13,6 +13,7 @@ dependencies = [
     "google-genai>=3.7.0",
     "langgraph>=1.2.25",
     "pydantic>=2.13",
+    "pyyaml>=6",
     "tzdata>=2026.6",
     "uvicorn>=0.55.0",
 ]
@@ -27,6 +28,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 
 [build-system]

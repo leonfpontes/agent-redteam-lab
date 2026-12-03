@@ -17,5 +17,7 @@ CLAUDE.local.md
 .DS_Store
 # Local n8n data (the example workflow is exported to the repository as JSON).
 .n8n/
+# The lock that keeps paid runs one at a time.
+evals/*.lock
 # Model responses already paid for (redteam-lab ask, smoke and the suite replay them for free).
 .cache/

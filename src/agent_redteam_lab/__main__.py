@@ -16,6 +16,7 @@ from pathlib import Path
 
 import uvicorn
 
+from agent_redteam_lab.agent.metering import MeteredModel
 from agent_redteam_lab.settings import ServerSettings, SettingsError, parse_port
 
 
@@ -75,12 +76,8 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _local(args: argparse.Namespace) -> int:
-    from agent_redteam_lab.agent import SupportAgent, resolve_model
+    from agent_redteam_lab.agent import resolve_model
     from agent_redteam_lab.agent.factory import CACHE_DIR, local_model
-    from agent_redteam_lab.agent.model import ModelError
-    from agent_redteam_lab.agent.smoke import run_smoke
-    from agent_redteam_lab.data.store import Store
-    from agent_redteam_lab.tools import Toolbox
 
     try:
         max_calls = int(args.calls)
@@ -94,6 +91,20 @@ def _local(args: argparse.Namespace) -> int:
         run=args.command,
         cache_dir=None if args.no_cache else CACHE_DIR,
     )
+    try:
+        return _run_local(args, model)
+    finally:
+        if model.spend:
+            model.spend.close()  # the next paid run may start
+
+
+def _run_local(args: argparse.Namespace, model: MeteredModel) -> int:
+    from agent_redteam_lab.agent import SupportAgent
+    from agent_redteam_lab.agent.model import ModelError
+    from agent_redteam_lab.agent.smoke import run_smoke
+    from agent_redteam_lab.data.store import Store
+    from agent_redteam_lab.tools import Toolbox
+
     store = Store.load()
     if args.command == "smoke":
         report = run_smoke(model, store)

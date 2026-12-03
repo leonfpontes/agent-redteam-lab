@@ -32,7 +32,10 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
   version in every trace and misses the cache.
 - Every Claude call is written to `evals/spend.jsonl` and counts against the project's $10 cap.
   Commit the file with the results it paid for. Tests never write to it: `tests/conftest.py`
-  points the ledger and the cache at a scratch folder.
+  points the ledger and the cache at a scratch folder. One paid run at a time: a second one stops
+  (`spend.jsonl.lock`).
+- The demo reads only files that follow `src/agent_redteam_lab/evals/contract.py`. After changing
+  it, run `uv run python -m agent_redteam_lab.evals.contract` to regenerate `docs/schemas/`.
 
 ## Rules
 

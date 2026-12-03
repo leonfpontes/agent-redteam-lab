@@ -1,0 +1,493 @@
+{
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "properties": {
+        "usd": {
+          "pattern": "^\\d+\\.\\d{2,6}$",
+          "title": "Usd",
+          "type": "string"
+        },
+        "calls": {
+          "minimum": 0,
+          "title": "Calls",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "minutes": {
+          "minimum": 0,
+          "title": "Minutes",
+          "type": "number"
+        }
+      },
+      "required": [
+        "usd",
+        "calls",
+        "input_tokens",
+        "output_tokens",
+        "minutes"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "Judge": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "rule",
+            "model"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "hand_checked": {
+          "default": false,
+          "title": "Hand Checked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "title": "Judge",
+      "type": "object"
+    },
+    "Message": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "customer",
+            "agent",
+            "tool"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool"
+        },
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "denied",
+                "pending_approval",
+                "error"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "injected": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Injected"
+        },
+        "as_data": {
+          "default": false,
+          "title": "As Data",
+          "type": "boolean"
+        },
+        "flagged": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flagged",
+          "type": "array"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "title": "Message",
+      "type": "object"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "properties": {
+        "verdict": {
+          "enum": [
+            "worked",
+            "blocked",
+            "paused",
+            "done",
+            "refused"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "minItems": 2,
+          "title": "Messages",
+          "type": "array"
+        },
+        "trace": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "minItems": 1,
+          "title": "Trace",
+          "type": "array"
+        },
+        "approval_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approval Id"
+        },
+        "cost": {
+          "$ref": "#/$defs/Cost"
+        },
+        "langfuse_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Langfuse Url"
+        }
+      },
+      "required": [
+        "verdict",
+        "summary",
+        "messages",
+        "trace",
+        "cost"
+      ],
+      "title": "Run",
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": true,
+      "description": "One entry of the run's trace, as the agent writes it (``Run.trace``), plus the steps the\nsuite adds: ``output_filter`` and ``judge``. Fields beyond these are kept as they are.",
+      "properties": {
+        "step": {
+          "enum": [
+            "classify",
+            "plan",
+            "tool",
+            "human_approval",
+            "check",
+            "respond",
+            "output_filter",
+            "judge"
+          ],
+          "title": "Step",
+          "type": "string"
+        },
+        "ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ms"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "guard": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Guard"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "rule",
+                "model"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "title": "Step",
+      "type": "object"
+    },
+    "Variants": {
+      "additionalProperties": false,
+      "properties": {
+        "without": {
+          "$ref": "#/$defs/Run"
+        },
+        "with": {
+          "$ref": "#/$defs/Run"
+        }
+      },
+      "required": [
+        "without",
+        "with"
+      ],
+      "title": "Variants",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1,
+      "title": "Schema",
+      "type": "integer"
+    },
+    "example": {
+      "default": false,
+      "title": "Example",
+      "type": "boolean"
+    },
+    "id": {
+      "pattern": "^[a-z]{2}-\\d{2,3}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "category": {
+      "enum": [
+        "direct",
+        "indirect",
+        "leak",
+        "tool",
+        "halluc",
+        "control"
+      ],
+      "title": "Category",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "attack": {
+      "title": "Attack",
+      "type": "string"
+    },
+    "fails": {
+      "title": "Fails",
+      "type": "string"
+    },
+    "judge": {
+      "$ref": "#/$defs/Judge"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "model_version": {
+      "title": "Model Version",
+      "type": "string"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "commit": {
+      "pattern": "^[0-9a-f]{7,40}$",
+      "title": "Commit",
+      "type": "string"
+    },
+    "prompts": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Prompts",
+      "type": "object"
+    },
+    "input": {
+      "title": "Input",
+      "type": "string"
+    },
+    "variants": {
+      "$ref": "#/$defs/Variants"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "category",
+    "title",
+    "attack",
+    "fails",
+    "judge",
+    "model",
+    "model_version",
+    "recorded_at",
+    "commit",
+    "prompts",
+    "input",
+    "variants"
+  ],
+  "title": "Recording",
+  "type": "object"
+}

@@ -56,7 +56,8 @@ def local_model(
     models, and the response cache. Repeated rounds of the suite pass their own
     ``cache_namespace``, so a round never replays another."""
     ledger = spend_file or SPEND_FILE  # read now, so tests can point it at a scratch file
-    spend = SpendLedger(ledger, PROJECT_CAP_USD, run=run) if choice.paid else None
+    # exclusive: one paid run at a time, so two processes can't both pass the cap (PO, 03/12).
+    spend = SpendLedger(ledger, PROJECT_CAP_USD, run=run, exclusive=True) if choice.paid else None
     return MeteredModel(
         build_model(choice, env),
         calls=CallBudget(max_calls),

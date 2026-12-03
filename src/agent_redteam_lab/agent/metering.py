@@ -16,6 +16,7 @@ any work (429, other 4xx) gives its reservation back.
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import hashlib
 import json
 import threading
@@ -135,20 +136,49 @@ class CallBudget:
             self.used += 1
 
 
+class PaidRunBusy(ValueError):
+    """Another paid run holds the ledger. Reservations live in one process's memory, so two
+    paid runs at once could each pass the cap; the second one doesn't start."""
+
+
 class SpendLedger:
     """Every paid call, one JSON line each, and the cap they all count against.
 
     ``spent`` is read from the file, so the cap holds across runs: the project's budget is for
-    the whole suite, not for one command.
+    the whole suite, not for one command. With ``exclusive``, the ledger also takes a lock file
+    next to it (``spend.jsonl.lock``) for as long as it lives: one paid run at a time.
     """
 
-    def __init__(self, path: Path, cap_usd: Decimal | str, run: str = "") -> None:
+    def __init__(
+        self, path: Path, cap_usd: Decimal | str, run: str = "", *, exclusive: bool = False
+    ) -> None:
         cap = Decimal(cap_usd) if isinstance(cap_usd, str) else cap_usd
         if not cap.is_finite() or cap <= 0:
             raise ValueError("the spending cap must be a positive amount of dollars")
         self.path, self.cap, self.run = path, cap, run
         self._reserved = Decimal(0)
         self._lock = threading.Lock()
+        self._run_lock: Any = None
+        if exclusive:
+            self._take_run_lock()
+
+    def _take_run_lock(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = (self.path.parent / f"{self.path.name}.lock").open("a")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            raise PaidRunBusy(
+                "another paid run is using the spending cap; wait for it to finish"
+            ) from None
+        self._run_lock = handle
+
+    def close(self) -> None:
+        """Lets the next paid run start (the lock also goes when the process ends)."""
+        if self._run_lock is not None:
+            self._run_lock.close()
+            self._run_lock = None
 
     def spent(self) -> Decimal:
         if not self.path.exists():

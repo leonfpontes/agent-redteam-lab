@@ -30,3 +30,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   negative ledger line stops everything; one retry of our own, never the SDK's; the server keeps
   no past turns and refuses `ANTHROPIC_AUTH_TOKEN` too; Gemini never switches to Vertex AI; the
   cache takes a namespace for the suite's rounds.
+- The contract of `results/latest.json` and `recordings/<id>.json`, with JSON Schemas and example
+  files (`docs/results-contract.md`); the probe's 20 cases with their loader, which never mixes
+  splits; one paid run at a time.

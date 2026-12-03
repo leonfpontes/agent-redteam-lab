@@ -1,0 +1,68 @@
+{
+  "$defs": {
+    "IndexEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": [
+            "direct",
+            "indirect",
+            "leak",
+            "tool",
+            "halluc",
+            "control"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z]{2}-\\d{2,3}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "id",
+        "title",
+        "model"
+      ],
+      "title": "IndexEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1,
+      "title": "Schema",
+      "type": "integer"
+    },
+    "example": {
+      "default": false,
+      "title": "Example",
+      "type": "boolean"
+    },
+    "recordings": {
+      "items": {
+        "$ref": "#/$defs/IndexEntry"
+      },
+      "title": "Recordings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "recordings"
+  ],
+  "title": "RecordingIndex",
+  "type": "object"
+}

@@ -23,7 +23,8 @@ below is created by the story that owns it.
 | `src/agent_redteam_lab/prompts/` | Prompts, one file each, versioned | T1 |
 | `src/agent_redteam_lab/data/` | The seed that writes the fictional data, and the code that reads it | O1 |
 | `data/` | The generated store data (customers, orders, help-center articles), committed | O1 |
-| `evals/` | Attack and control cases, the judge, and `results/` | T2, T3 |
+| `src/agent_redteam_lab/evals/` | The cases' loader and the contract of the results and recordings ([results-contract.md](results-contract.md)) | T2 |
+| `evals/` | Attack and control cases, run reports, recordings and the spend ledger ([evals/README.md](../evals/README.md)) | T2, T3, T4 |
 | `web/` | The static demo | F1 |
 | `integrations/n8n/` | The exported example workflow (JSON) | B3 |
 | `tests/` | Tests, plus `test_repo.py`, the repository guards | all |
