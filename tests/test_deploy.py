@@ -639,6 +639,24 @@ def test_verify_refuses_a_service_on_an_image_from_another_commit(deploy: Deploy
         assert result.returncode != 0 and "built from this commit" in result.stderr
 
 
+@pytest.mark.parametrize("key", [KEY, "AQ.Ab8RN6FAKE-gemini_key-for-tests-0123456789abcdef"])
+def test_both_key_formats_are_stored(deploy: Deploy, key: str) -> None:
+    """The real key had the newer AQ. format, with a dot (first deploy, 04/12)."""
+    (deploy.tmp / "gemini.key").write_text(key + "\n")
+    result = deploy.run("secret")
+    assert result.returncode == 0, result.stderr
+    assert (deploy.state / "secret_value").read_text() == key
+
+
+@pytest.mark.parametrize(
+    "text", ["AQ.", "AQ..abc-0123456789abcdefgh", "short.key", "a b c d e f g h i j k"]
+)
+def test_text_that_is_not_a_key_is_refused(deploy: Deploy, text: str) -> None:
+    (deploy.tmp / "gemini.key").write_text(text + "\n")
+    result = deploy.run("secret")
+    assert result.returncode != 0 and "does not hold one API key" in result.stderr
+
+
 def test_a_file_that_is_not_one_key_is_refused_without_printing_it(deploy: Deploy) -> None:
     (deploy.tmp / "gemini.key").write_text(f"GEMINI_API_KEY={KEY}\nOTHER=1\n")
     result = deploy.run("secret")

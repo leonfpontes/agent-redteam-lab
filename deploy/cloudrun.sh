@@ -116,7 +116,9 @@ do_secret() {
   clean="$CLOUDSDK_CONFIG/gemini.key"
   (umask 077 && tr -d '\r\n' <"$GEMINI_KEY_FILE" >"$clean")
   # One word of key characters, checked without printing it: not an empty or a .env-style file.
-  grep -qE '^[A-Za-z0-9_-]{20,}$' "$clean" || die "GEMINI_KEY_FILE does not hold one API key"
+  # Google's keys are AIza... or, since 2026, AQ.<...> with a dot.
+  grep -qE '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$' "$clean" && [ "$(wc -c <"$clean")" -ge 20 ] \
+    || die "GEMINI_KEY_FILE does not hold one API key"
   step "secret $SECRET_NAME"
   if ! g secrets describe "$SECRET_NAME" --format 'value(name)' >/dev/null 2>&1; then
     g secrets create "$SECRET_NAME" --replication-policy automatic --quiet
