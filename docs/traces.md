@@ -80,7 +80,9 @@ and score is one unit. Two projects share it:
   and the verdict score). Sending Claude's 540 conversations cost 5,669 units;
 - a live message: 4 for a plain answer (the trace, the root, classify, one plan) and **8 at
   most**, because the agent makes at most 6 model calls. With `LIVE_SITE_DAILY=40` in
-  `deploy/cloudrun.env`, a month is at most 40 × 31 × 8 = 9,920. A test holds that bound.
+  `deploy/cloudrun.env`, a month is at most 40 × 31 × 8 = 9,920. A test holds that bound, and
+  the deploy's check refuses a `LIVE_SITE_DAILY` above 52 (52 × 31 × 8 = 12,896, inside live
+  mode's 13,000: the project's 25,000 less the suite's 12,000).
 
 **The caps.** Before each conversation is sent, two checks:
 

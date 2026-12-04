@@ -144,6 +144,18 @@ def test_a_bad_setting_is_refused_before_any_call(change: dict[str, str], proble
     assert any(problem in p for p in problems), problems
 
 
+def test_the_site_cap_keeps_live_traces_inside_their_langfuse_share() -> None:
+    # Live mode's share is 25,000 - 12,000 = 13,000 units a month, and a live trace is at most 8
+    # units: 52 answers a day x 8 x 31 = 12,896 fits, 53 makes 13,144 (written out, not computed
+    # from the code's constants, so a changed constant shows here).
+    assert check.check_config(settings(LIVE_SITE_DAILY="52")) == []
+    problems = check.check_config(settings(LIVE_SITE_DAILY="53"))
+    assert problems == [
+        "LIVE_SITE_DAILY is 53: live traces could reach 13144 Langfuse units in a month, above "
+        "live mode's share of 13000; at most 52"
+    ]
+
+
 def test_the_first_deploy_needs_the_budget_alert_confirmed() -> None:
     problems = check.check_config(settings(), deploying=True)
     assert any("BUDGET_CONFIRMED" in p for p in problems)

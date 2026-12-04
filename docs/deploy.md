@@ -95,7 +95,9 @@ demo's build as `VITE_API_URL`.
   and the free plan refuses calls past its own daily limit (live mode then shows the recorded
   attacks). Keeping the counts would need a store outside the instance (Firestore, for one).
 - **One free quota.** The site cap (`LIVE_SITE_DAILY=40`, about 100 model calls) shares the AI
-  Studio project's daily quota with any suite run on Gemini.
+  Studio project's daily quota with any suite run on Gemini. It also bounds the live traces,
+  which have no counter on Cloud Run: `check` refuses a `LIVE_SITE_DAILY` above 52, the most
+  that keeps them inside live mode's 13,000 Langfuse units a month (docs/traces.md, "Budget").
 - **A paused service is down, not broken.** When a budget's spending limit pauses a service, or
   billing is off, Google answers instead of the API. `verify` and `smoke` then stop with "the
   service is down", and the demo shows live mode as offline, not as an agent error.

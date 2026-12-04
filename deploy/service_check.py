@@ -26,6 +26,12 @@ from typing import Any
 
 from agent_redteam_lab.agent.config import Provider, resolve_model
 from agent_redteam_lab.settings import LOCAL_ONLY_SECRETS, LiveSettings, SettingsError
+from agent_redteam_lab.traces import DEFAULT_MONTHLY_UNITS, DEFAULT_PROJECT_UNITS, LIVE_UNITS_MAX
+
+#: Live mode's share of the project's Langfuse units: what the suite's cap leaves (PO, 04/12).
+#: Live traces have no counter on Cloud Run, so the site's daily cap is what bounds them.
+LIVE_UNITS_SHARE = DEFAULT_PROJECT_UNITS - DEFAULT_MONTHLY_UNITS
+DAYS_IN_LONGEST_MONTH = 31
 
 #: The API's settings the deploy sets (docs/api.md). Anything else stays out of the service.
 ENV_KEYS = (
@@ -90,6 +96,13 @@ def check_config(env: Mapping[str, str], *, deploying: bool = False) -> list[str
         live = LiveSettings.from_env({k: env[k] for k in ENV_KEYS if k in env})
         if any(not o.startswith("https://") for o in live.allowed_origins):
             problems.append("ALLOWED_ORIGINS must be https origins on the public API")
+        month = live.site_daily * LIVE_UNITS_MAX * DAYS_IN_LONGEST_MONTH
+        if month > LIVE_UNITS_SHARE:
+            most = LIVE_UNITS_SHARE // (LIVE_UNITS_MAX * DAYS_IN_LONGEST_MONTH)
+            problems.append(
+                f"LIVE_SITE_DAILY is {live.site_daily}: live traces could reach {month} Langfuse "
+                f"units in a month, above live mode's share of {LIVE_UNITS_SHARE}; at most {most}"
+            )
     except SettingsError as error:
         problems.append(str(error))
     if not env.get("LANGFUSE_BASE_URL", "").startswith("https://"):
