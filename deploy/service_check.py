@@ -3,7 +3,7 @@
 - ``config``: the settings in deploy/cloudrun.env (and the environment) are complete and valid,
   checked by the API's own parsers, before any call to Google.
 - ``env-file``: the API's environment for ``gcloud run deploy --env-vars-file``. Only the names in
-  :data:`ENV_KEYS` go; the Gemini key goes as a Secret Manager reference, never as a value.
+  :data:`ENV_KEYS` go; the keys in :data:`SECRETS` go as Secret Manager references, never as values.
 - ``verify``: the deployed service (``gcloud run services describe --format json``) and its IAM
   policy are what this deploy promises: 1 instance at most for the service and for the revision,
   the API's own identity, the image from the project's registry, only the Gemini key and only from
@@ -35,9 +35,21 @@ ENV_KEYS = (
     "LIVE_CUSTOMER_ID",
     "ALLOWED_ORIGINS",
     "TRUSTED_PROXY_HOPS",
+    "LANGFUSE_BASE_URL",
 )
-#: The only secret the service reads, and the variable it reads it into.
-SECRET_ENV = "GEMINI_API_KEY"  # noqa: S105 - the variable's name, not a key
+#: The secrets the service reads: the variable it reads each into, and the setting that names its
+#: Secret Manager secret. The Langfuse keys send the live traces (PO, 04/12).
+SECRETS = {
+    "GEMINI_API_KEY": "SECRET_NAME",
+    "LANGFUSE_PUBLIC_KEY": "LANGFUSE_PUBLIC_SECRET",
+    "LANGFUSE_SECRET_KEY": "LANGFUSE_SECRET_SECRET",
+}
+#: What a service without each secret would do.
+WITHOUT = {
+    "GEMINI_API_KEY": "live mode would answer 503",
+    "LANGFUSE_PUBLIC_KEY": "live traces would not be sent",
+    "LANGFUSE_SECRET_KEY": "live traces would not be sent",
+}
 #: What deploy/cloudrun.sh needs besides ENV_KEYS.
 DEPLOY_KEYS = (
     "PROJECT_ID",
@@ -47,6 +59,8 @@ DEPLOY_KEYS = (
     "RUN_SERVICE_ACCOUNT",
     "DEPLOY_SERVICE_ACCOUNT",
     "SECRET_NAME",
+    "LANGFUSE_PUBLIC_SECRET",
+    "LANGFUSE_SECRET_SECRET",
     "CPU",
     "MEMORY",
     "CONCURRENCY",
@@ -78,6 +92,8 @@ def check_config(env: Mapping[str, str], *, deploying: bool = False) -> list[str
             problems.append("ALLOWED_ORIGINS must be https origins on the public API")
     except SettingsError as error:
         problems.append(str(error))
+    if not env.get("LANGFUSE_BASE_URL", "").startswith("https://"):
+        problems.append("LANGFUSE_BASE_URL must be the project's https:// address")
     if env.get("TRUSTED_PROXY_HOPS", "") != CLOUD_RUN_HOPS:
         problems.append("TRUSTED_PROXY_HOPS must be 1 on Cloud Run (its front end appends once)")
     present = [name for name in LOCAL_ONLY_SECRETS if env.get(name)]
@@ -141,7 +157,7 @@ def verify(
         problems.append("CPU is always allocated (cpu-throttling false): it is billed while idle")
     spec = template.get("spec", {})
     if spec.get("volumes"):
-        problems.append("the service mounts volumes: secrets come only as GEMINI_API_KEY")
+        problems.append("the service mounts volumes: secrets come only as env references")
     if spec.get("serviceAccountName") != run_account:
         problems.append(
             f"the service runs as {spec.get('serviceAccountName')!r}, not {run_account}"
@@ -164,17 +180,15 @@ def verify(
             name = str(item.get("name", ""))
             names.add(name)
             secret = item.get("valueFrom", {}).get("secretKeyRef")
-            if name == SECRET_ENV:
-                if not secret or secret.get("name") != env["SECRET_NAME"] or "value" in item:
-                    problems.append(
-                        f"{SECRET_ENV} must come only from the secret {env['SECRET_NAME']}"
-                    )
+            if name in SECRETS:
+                wanted = env[SECRETS[name]]
+                if not secret or secret.get("name") != wanted or "value" in item:
+                    problems.append(f"{name} must come only from the secret {wanted}")
             elif secret:
-                problems.append(f"{name} comes from a secret: only {SECRET_ENV} may")
+                problems.append(f"{name} comes from a secret: only {', '.join(SECRETS)} may")
             elif name not in ENV_KEYS:
                 problems.append(f"{name} is set on the service, and the deploy doesn't set it")
-        if SECRET_ENV not in names:
-            problems.append(f"{SECRET_ENV} is not set: live mode would answer 503")
+        problems += [f"{n} is not set: {WITHOUT[n]}" for n in SECRETS if n not in names]
         for key in ENV_KEYS:
             wanted = env.get(key, "")
             found = next(
@@ -233,9 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     iam = json.loads(args.iam.read_text(encoding="utf-8"))
     problems = verify(service, iam, env, env.get("EXPECTED_IMAGE") or None)
     if not problems:
-        print(
-            "deploy: the service matches the settings (1 instance, Gemini key from Secret Manager)"
-        )
+        print("deploy: the service matches the settings (1 instance, keys from Secret Manager)")
     return _report(problems)
 
 

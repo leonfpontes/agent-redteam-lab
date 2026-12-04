@@ -63,6 +63,8 @@ to the public.
 ```sh
 export GCP_SA_KEY_FILE=/path/to/redteam-deployer.json   # a file; never paste the key
 export GEMINI_KEY_FILE=/path/to/gemini.key
+export LANGFUSE_PUBLIC_KEY_FILE=/path/to/langfuse-public.key   # pk-lf-...
+export LANGFUSE_SECRET_KEY_FILE=/path/to/langfuse-secret.key   # sk-lf-...
 deploy/cloudrun.sh check    # settings, access, the 3 APIs, the API's identity; changes nothing
 deploy/cloudrun.sh all      # check, secret, build, deploy, verify
 deploy/cloudrun.sh smoke    # one live message (free-plan quota): the limit counts by address
@@ -70,9 +72,13 @@ deploy/cloudrun.sh smoke    # one live message (free-plan quota): the limit coun
 
 Each step also runs alone: `secret`, `build`, `deploy`, `verify`. The script gives Google's CLI and
 Docker a temporary settings folder, deleted on exit, so your own `gcloud` and Docker settings are
-untouched; the access token goes to Docker through stdin, and the Gemini key goes from its file to
-Secret Manager without being printed. `ROTATE=1 deploy/cloudrun.sh secret` adds a new key version;
-the next instance reads it.
+untouched; the access token goes to Docker through stdin, and each key goes from its file to
+Secret Manager without being printed: the Gemini key (`gemini-api-key`) and the two Langfuse keys
+(`langfuse-public-key`, `langfuse-secret-key`) that send the live traces, metadata only
+(`docs/traces.md`), to `LANGFUSE_BASE_URL=https://us.cloud.langfuse.com`. Every file is checked
+before any secret is written, and `verify` refuses a service where any of the three is missing or
+comes from anywhere but its secret. `ROTATE=1 deploy/cloudrun.sh secret` adds a new version of
+each key; the next instance reads them.
 
 `check` also refuses an API identity with any role in the project. `verify` ends with `GET /health`
 and `GET /v1/quota` on the service's URL, and fails if either fails. Give that URL to the

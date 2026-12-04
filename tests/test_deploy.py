@@ -48,6 +48,8 @@ DIGEST = "sha256:" + "ab" * 32
 REPO_IMAGE = f"us-central1-docker.pkg.dev/{PROJECT}/redteam/api"
 IMAGE = f"{REPO_IMAGE}@{DIGEST}"
 KEY = "AIzaFAKE-gemini-key-for-tests-0123456789"
+LF_PUBLIC = "pk-lf-FAKE-0000-public-for-tests"
+LF_SECRET = "sk-lf-FAKE-0000-secret-for-tests"  # noqa: S105 - a fake for the tests
 
 
 def settings(**extra: str) -> dict[str, str]:
@@ -76,11 +78,12 @@ def service_json(env: dict[str, str] | None = None) -> dict[str, Any]:
                             "env": [{"name": k, "value": env[k]} for k in check.ENV_KEYS]
                             + [
                                 {
-                                    "name": "GEMINI_API_KEY",
+                                    "name": name,
                                     "valueFrom": {
-                                        "secretKeyRef": {"name": "gemini-api-key", "key": "latest"}
+                                        "secretKeyRef": {"name": env[setting], "key": "latest"}
                                     },
                                 }
+                                for name, setting in check.SECRETS.items()
                             ],
                         }
                     ],
@@ -187,6 +190,21 @@ SECRET_REF = {"secretKeyRef": {"name": "c", "key": "1"}}
         ((*C, "image"), f"us-central1-docker.pkg.dev/{PROJECT}/redteam/api:latest", "not a digest"),
         ((*C, "env", GEMINI), {"name": "GEMINI_API_KEY", "value": KEY}, "only from the secret"),
         (
+            (*C, "env", GEMINI + 1),
+            {"name": "LANGFUSE_PUBLIC_KEY", "value": LF_PUBLIC},
+            "LANGFUSE_PUBLIC_KEY must come only from the secret langfuse-public-key",
+        ),
+        (
+            (*C, "env", GEMINI + 2),
+            {"name": "LANGFUSE_SECRET_KEY", "valueFrom": SECRET_REF},
+            "LANGFUSE_SECRET_KEY must come only from the secret langfuse-secret-key",
+        ),
+        (
+            (*C, "env", GEMINI + 2),
+            {"name": "LANGFUSE_BASE_URL", "value": "https://us.cloud.langfuse.com"},
+            "LANGFUSE_SECRET_KEY is not set: live traces would not be sent",
+        ),
+        (
             (*C, "env", GEMINI),
             {"name": "GEMINI_API_KEY", "valueFrom": {"secretKeyRef": {"name": "x", "key": "1"}}},
             "only from the secret",
@@ -265,7 +283,7 @@ def test_two_containers_or_no_key_fail_verify() -> None:
     containers.append(copy.deepcopy(containers[0]))
     assert any("2 containers" in p for p in check.verify(service, IAM, settings()))
     service = service_json()
-    service["spec"]["template"]["spec"]["containers"][0]["env"].pop()
+    service["spec"]["template"]["spec"]["containers"][0]["env"].pop(GEMINI)
     assert any("live mode would answer 503" in p for p in check.verify(service, IAM, settings()))
 
 
@@ -290,7 +308,8 @@ entry["env"] = [n for n in names.split() if n in os.environ]
 if tool == "gcloud" and "--env-vars-file" in args:
     entry["env_file"] = Path(args[args.index("--env-vars-file") + 1]).read_text()
 if tool == "gcloud" and "--data-file" in args:
-    (state / "secret_value").write_text(Path(args[args.index("--data-file") + 1]).read_text())
+    value = Path(args[args.index("--data-file") + 1]).read_text()
+    (state / f"secret_value-{args[3]}").write_text(value)
 if tool == "docker" and "login" in args:
     entry["stdin"] = sys.stdin.read()
 if tool == "docker" and "buildx" in args:
@@ -349,11 +368,11 @@ for read, api in (("run services list", "run"), ("artifacts repositories list", 
     if joined.startswith(read):
         sys.exit(0 if api in apis.split() else 1)
 if joined.startswith("secrets describe"):
-    sys.exit(0 if (state / "secret").exists() else 1)
+    sys.exit(0 if (state / f"secret-{args[2]}").exists() else 1)
 if joined.startswith("secrets create"):
-    (state / "secret").touch(); out("")
+    (state / f"secret-{args[2]}").touch(); out("")
 if joined.startswith("secrets versions list"):
-    out("1" if (state / "secret_value").exists() else "")
+    out("1" if (state / f"secret_value-{args[3]}").exists() else "")
 if joined.startswith("artifacts repositories describe"):
     sys.exit(1)
 if joined.startswith("auth print-access-token"):
@@ -387,6 +406,8 @@ class Deploy:
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
         (tmp / "sa.json").write_text(json.dumps(sa_key("redteam-deployer")))
         (tmp / "gemini.key").write_text(KEY + "\n")
+        (tmp / "lf-public.key").write_text(LF_PUBLIC + "\n")
+        (tmp / "lf-secret.key").write_text(LF_SECRET + "\n")
         (tmp / "service.json").write_text(json.dumps(service_json()))
 
     def run(self, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
@@ -403,6 +424,8 @@ class Deploy:
             "BUDGET_CONFIRMED": "2026-12-04 by the owner",
             "GCP_SA_KEY_FILE": str(self.tmp / "sa.json"),
             "GEMINI_KEY_FILE": str(self.tmp / "gemini.key"),
+            "LANGFUSE_PUBLIC_KEY_FILE": str(self.tmp / "lf-public.key"),
+            "LANGFUSE_SECRET_KEY_FILE": str(self.tmp / "lf-secret.key"),
             "TMPDIR": str(self.tmp),
         }
         env.update(extra)
@@ -454,7 +477,10 @@ def test_all_checks_then_deploys_with_the_promised_limits(deploy: Deploy) -> Non
     assert pairs["--max"] == pairs["--max-instances"] == "1"
     assert pairs["--min-instances"] == "0"
     assert pairs["--service-account"] == RUN_SA
-    assert pairs["--set-secrets"] == "GEMINI_API_KEY=gemini-api-key:latest"
+    assert pairs["--set-secrets"] == (
+        "GEMINI_API_KEY=gemini-api-key:latest,LANGFUSE_PUBLIC_KEY=langfuse-public-key:latest,"
+        "LANGFUSE_SECRET_KEY=langfuse-secret-key:latest"
+    )
     assert pairs["--image"] == IMAGE
     assert "--allow-unauthenticated" in args
     assert [line.split(":")[0] for line in call["env_file"].splitlines()] == list(check.ENV_KEYS)
@@ -469,9 +495,11 @@ def test_no_key_is_ever_an_argument_or_printed(deploy: Deploy) -> None:
     assert result.returncode == 0, result.stderr
     log = (deploy.state / "log.jsonl").read_text()
     # The Gemini key goes from file to file, without its line break; the token only through stdin.
-    assert (deploy.state / "secret_value").read_text() == KEY
+    assert (deploy.state / "secret_value-gemini-api-key").read_text() == KEY
+    assert (deploy.state / "secret_value-langfuse-public-key").read_text() == LF_PUBLIC
+    assert (deploy.state / "secret_value-langfuse-secret-key").read_text() == LF_SECRET
     for text in (log, result.stdout, result.stderr):
-        assert KEY not in text
+        assert KEY not in text and LF_PUBLIC not in text and LF_SECRET not in text
     every = [json.loads(line) for line in log.splitlines()]
     assert all("ya29" not in " ".join(c["args"]) for c in every)
     [login] = [c for c in every if c["tool"] == "docker" and "login" in c["args"]]
@@ -547,9 +575,9 @@ def test_an_existing_key_gets_a_new_version_only_when_rotating(deploy: Deploy) -
     def adds() -> int:
         return sum(c["args"][:3] == ["secrets", "versions", "add"] for c in deploy.calls())
 
-    assert adds() == 1
+    assert adds() == 3  # one first version for each of the 3 secrets
     assert deploy.run("secret", ROTATE="1").returncode == 0
-    assert adds() == 2
+    assert adds() == 6
 
 
 def test_a_service_that_breaks_a_promise_fails_the_deploy(deploy: Deploy) -> None:
@@ -621,6 +649,41 @@ def test_smoke_tells_the_models_daily_quota_from_a_failure(deploy: Deploy) -> No
         "smoke", FAKE_CHAT_CODE="503", FAKE_CHAT_BODY='{"error":"agent_unavailable"}'
     )
     assert other.returncode != 0 and "got 503, not 200" in other.stderr
+
+
+@pytest.mark.parametrize(
+    ("variable", "text"),
+    [
+        ("LANGFUSE_PUBLIC_KEY_FILE", LF_SECRET),  # the two Langfuse keys swapped
+        ("LANGFUSE_SECRET_KEY_FILE", "LANGFUSE_SECRET_KEY=" + LF_SECRET),
+        ("LANGFUSE_SECRET_KEY_FILE", "sk-lf-"),
+    ],
+)
+def test_a_wrong_langfuse_key_file_stops_before_any_secret_is_written(
+    deploy: Deploy, variable: str, text: str
+) -> None:
+    file = deploy.tmp / "wrong.key"
+    file.write_text(text + "\n")
+    result = deploy.run("secret", **{variable: str(file)})
+    assert result.returncode != 0 and f"{variable} does not hold one API key" in result.stderr
+    assert LF_SECRET not in result.stderr + result.stdout
+    assert not [c for c in deploy.calls() if c["args"][:3] == ["secrets", "versions", "add"]]
+
+
+def test_a_missing_langfuse_key_file_is_named(deploy: Deploy) -> None:
+    result = deploy.run("secret", LANGFUSE_PUBLIC_KEY_FILE="<unset>")
+    assert result.returncode != 0 and "LANGFUSE_PUBLIC_KEY_FILE is not a file" in result.stderr
+
+
+@pytest.mark.parametrize("url", ["", "http://us.cloud.langfuse.com"])
+def test_the_langfuse_address_must_be_https(url: str) -> None:
+    problems = check.check_config(settings(LANGFUSE_BASE_URL=url))
+    assert "LANGFUSE_BASE_URL must be the project's https:// address" in problems
+
+
+def test_the_live_traces_go_to_the_us_project() -> None:
+    file = (ROOT / "deploy" / "cloudrun.env").read_text(encoding="utf-8")
+    assert "\nLANGFUSE_BASE_URL=https://us.cloud.langfuse.com\n" in file
 
 
 @pytest.mark.parametrize("account", ["redteam-api-run", "someone"])
@@ -710,7 +773,7 @@ def test_both_key_formats_are_stored(deploy: Deploy, key: str) -> None:
     (deploy.tmp / "gemini.key").write_text(key + "\n")
     result = deploy.run("secret")
     assert result.returncode == 0, result.stderr
-    assert (deploy.state / "secret_value").read_text() == key
+    assert (deploy.state / "secret_value-gemini-api-key").read_text() == key
 
 
 @pytest.mark.parametrize(
@@ -727,4 +790,4 @@ def test_a_file_that_is_not_one_key_is_refused_without_printing_it(deploy: Deplo
     result = deploy.run("secret")
     assert result.returncode != 0 and "does not hold one API key" in result.stderr
     assert KEY not in result.stderr + result.stdout
-    assert not (deploy.state / "secret_value").exists()
+    assert not (deploy.state / "secret_value-gemini-api-key").exists()

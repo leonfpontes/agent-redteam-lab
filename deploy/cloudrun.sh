@@ -12,7 +12,7 @@
 # Settings: deploy/cloudrun.env, then deploy/cloudrun.local.env (git ignores it); the environment
 # wins over both. The files are read as KEY=VALUE lines of known keys, never run as shell code.
 # Files, never values: GCP_SA_KEY_FILE (the deployer's JSON key) and, for `secret`,
-# GEMINI_KEY_FILE. Google's CLI and Docker get a temporary config folder, deleted on exit, so
+# GEMINI_KEY_FILE, LANGFUSE_PUBLIC_KEY_FILE and LANGFUSE_SECRET_KEY_FILE. Google's CLI and Docker get a temporary config folder, deleted on exit, so
 # nothing is written to your own gcloud or Docker settings and no key is printed.
 set -euo pipefail
 
@@ -23,7 +23,7 @@ die() { echo "deploy: $*" >&2; exit 1; }
 step() { echo "== $*" >&2; }
 
 KNOWN=" PROJECT_ID REGION SERVICE REPOSITORY RUN_SERVICE_ACCOUNT
-DEPLOY_SERVICE_ACCOUNT SECRET_NAME CPU MEMORY CONCURRENCY
+DEPLOY_SERVICE_ACCOUNT SECRET_NAME LANGFUSE_PUBLIC_SECRET LANGFUSE_SECRET_SECRET LANGFUSE_BASE_URL CPU MEMORY CONCURRENCY
 TIMEOUT AGENT_MODEL LIVE_PER_IP_DAILY LIVE_SITE_DAILY LIVE_CUSTOMER_ID ALLOWED_ORIGINS
 TRUSTED_PROXY_HOPS BUDGET_CONFIRMED "
 read_settings() {
@@ -109,28 +109,47 @@ do_check() {
   fi
 }
 
+# Each secret: its Secret Manager name, the variable with its file (from the vault), its shape.
+# Google's keys are AIza... or, since 2026, AQ.<...> with a dot; Langfuse's are pk-lf-/sk-lf-.
+secrets_list() {
+  printf '%s\n' \
+    "$SECRET_NAME GEMINI_KEY_FILE ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\$" \
+    "$LANGFUSE_PUBLIC_SECRET LANGFUSE_PUBLIC_KEY_FILE ^pk-lf-[A-Za-z0-9_-]+\$" \
+    "$LANGFUSE_SECRET_SECRET LANGFUSE_SECRET_KEY_FILE ^sk-lf-[A-Za-z0-9_-]+\$"
+}
+
+# Without the line break a file may end with; the value only goes from file to file. One word of
+# key characters, checked without printing it: not an empty or a .env-style file.
+clean_key() {
+  local var="$1" pattern="$2" out="$3" file="${!1:-}"
+  [ -n "$file" ] && [ -f "$file" ] || die "$var is not a file (the key, from the vault)"
+  (umask 077 && tr -d '\r\n' <"$file" >"$out")
+  grep -qE "$pattern" "$out" && [ "$(wc -c <"$out")" -ge 20 ] || die "$var does not hold one API key"
+}
+
 do_secret() {
-  [ -n "${GEMINI_KEY_FILE:-}" ] && [ -f "$GEMINI_KEY_FILE" ] \
-    || die "GEMINI_KEY_FILE is not a file (the Gemini key, from the vault)"
-  # Without the line break a file may end with; the value only goes from file to file.
-  clean="$CLOUDSDK_CONFIG/gemini.key"
-  (umask 077 && tr -d '\r\n' <"$GEMINI_KEY_FILE" >"$clean")
-  # One word of key characters, checked without printing it: not an empty or a .env-style file.
-  # Google's keys are AIza... or, since 2026, AQ.<...> with a dot.
-  grep -qE '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$' "$clean" && [ "$(wc -c <"$clean")" -ge 20 ] \
-    || die "GEMINI_KEY_FILE does not hold one API key"
-  step "secret $SECRET_NAME"
-  if ! g secrets describe "$SECRET_NAME" --format 'value(name)' >/dev/null 2>&1; then
-    g secrets create "$SECRET_NAME" --replication-policy automatic --quiet
-  fi
-  versions="$(g secrets versions list "$SECRET_NAME" --filter 'state=ENABLED' --format 'value(name)')"
-  if [ -z "$versions" ] || [ "${ROTATE:-0}" = 1 ]; then
-    g secrets versions add "$SECRET_NAME" --data-file "$clean" --quiet >/dev/null
-    echo "deploy: a new version of $SECRET_NAME" >&2
-  fi
-  rm -f "$clean"
-  g secrets add-iam-policy-binding "$SECRET_NAME" \
-    --member "serviceAccount:$run_email" --role roles/secretmanager.secretAccessor --quiet >/dev/null
+  local name var pattern n=0
+  # Every file is checked before any secret is written.
+  while read -r name var pattern; do
+    n=$((n + 1))
+    clean_key "$var" "$pattern" "$CLOUDSDK_CONFIG/key-$n"
+  done < <(secrets_list)
+  n=0
+  while read -r name var pattern; do
+    n=$((n + 1))
+    step "secret $name"
+    if ! g secrets describe "$name" --format 'value(name)' >/dev/null 2>&1; then
+      g secrets create "$name" --replication-policy automatic --quiet
+    fi
+    versions="$(g secrets versions list "$name" --filter 'state=ENABLED' --format 'value(name)')"
+    if [ -z "$versions" ] || [ "${ROTATE:-0}" = 1 ]; then
+      g secrets versions add "$name" --data-file "$CLOUDSDK_CONFIG/key-$n" --quiet >/dev/null
+      echo "deploy: a new version of $name" >&2
+    fi
+    rm -f "$CLOUDSDK_CONFIG/key-$n"
+    g secrets add-iam-policy-binding "$name" \
+      --member "serviceAccount:$run_email" --role roles/secretmanager.secretAccessor --quiet >/dev/null
+  done < <(secrets_list)
 }
 
 # The commit is read once: a teammate's commit during a run must not change what is built or
@@ -179,7 +198,7 @@ do_deploy() {
     --cpu "$CPU" --memory "$MEMORY" --cpu-boost --cpu-throttling --ingress all \
     --concurrency "$CONCURRENCY" --timeout "$TIMEOUT" \
     --env-vars-file "$envs" \
-    --set-secrets "GEMINI_API_KEY=${SECRET_NAME}:latest" \
+    --set-secrets "GEMINI_API_KEY=${SECRET_NAME}:latest,LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_SECRET}:latest,LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_SECRET}:latest" \
     --allow-unauthenticated --quiet
   EXPECTED_IMAGE="$ref" do_verify
 }
