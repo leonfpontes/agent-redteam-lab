@@ -348,9 +348,10 @@ function QuotaMeter({ quota, checking }: { quota: Quota | null; checking: boolea
   if (checking) return <Skeleton className="h-10 w-full" />
   if (!quota) return null
   // One cell a message up to METER_CELLS; past that each cell is a share of the day, so a high
-  // limit never draws thousands of cells (the tab froze at a limit of 1,000,000).
+  // limit never draws thousands of cells (the tab froze at a limit of 1,000,000). Rounded down, so
+  // a message left always keeps a free cell.
   const cells = Math.min(quota.limit, METER_CELLS)
-  const used = Math.round(((quota.limit - quota.remaining) / Math.max(quota.limit, 1)) * cells)
+  const used = Math.floor(((quota.limit - quota.remaining) / Math.max(quota.limit, 1)) * cells)
   return (
     <div className="quota">
       <div className="q-l">
