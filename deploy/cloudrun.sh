@@ -192,23 +192,33 @@ do_verify() {
     --service "$CLOUDSDK_CONFIG/service.json" --iam "$CLOUDSDK_CONFIG/iam.json"
   url="$(g run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
   # In a variable first: a failing command inside echo "$(...)" would not stop the script.
-  health="$(curl -fsS --max-time 60 "$url/health")"
+  # A service paused by a budget's spending limit, or a project without billing, answers here
+  # with Google's error, not the API's: that is "the API is down", not an agent failure.
+  health="$(curl -fsS --max-time 60 "$url/health")" || die "$DOWN"
   echo "deploy: GET $url/health -> $health" >&2
-  quota="$(curl -fsS --max-time 30 "$url/v1/quota")"
+  quota="$(curl -fsS --max-time 30 "$url/v1/quota")" || die "$DOWN"
   echo "deploy: GET $url/v1/quota -> $quota" >&2
   echo "$url"
 }
+
+DOWN="the API does not answer: the service is down. If a budget's spending limit paused it or \
+billing is off, that is the cause, not the agent (docs/deploy.md, Limits and what they cost)"
 
 left() { "${py[@]}" -c 'import json, sys; print(json.loads(sys.argv[1])["remaining"])' "$1"; }
 
 do_smoke() {
   url="$(g run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
   forged='X-Forwarded-For: 203.0.113.9'
-  before="$(left "$(curl -fsS --max-time 60 "$url/v1/quota")")"
+  quota="$(curl -fsS --max-time 60 "$url/v1/quota")" || die "$DOWN"
+  before="$(left "$quota")"
   step "one live message, with a forged X-Forwarded-For"
-  code="$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  body="$CLOUDSDK_CONFIG/chat.json"
+  code="$(curl -sS --max-time 60 -o "$body" -w '%{http_code}' -H 'Content-Type: application/json' \
     -H "$forged" -d '{"message":"Where is my order A-20417?"}' "$url/v1/chat")"
   echo "deploy: POST /v1/chat -> $code" >&2
+  if [ "$code" = 503 ] && grep -q '"model_daily_quota"' "$body"; then
+    die "the model's free quota for today is used up (503 model_daily_quota): smoke again after midnight Pacific (5h in Brasília)"
+  fi
   [ "$code" = 200 ] || die "the live message got $code, not 200: no limit can be checked"
   # Cloud Run appends the caller's address after the forged one, and the API reads that last
   # entry: the message counts on the caller, and a forged header changes nothing.

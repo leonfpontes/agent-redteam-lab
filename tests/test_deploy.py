@@ -325,6 +325,8 @@ if tool == "curl":
     forged = any("203.0.113.9" in a for a in args)
     if "-w" in args:
         code = os.environ.get("FAKE_CHAT_CODE", "200")
+        if "-o" in args and args[args.index("-o") + 1] != "/dev/null":
+            Path(args[args.index("-o") + 1]).write_text(os.environ.get("FAKE_CHAT_BODY", "{}"))
         if code == "200" and not (forged and os.environ.get("FAKE_HOPS_BROKEN")):
             counter.write_text(str(left - 1))
         out(code)
@@ -602,9 +604,21 @@ def test_smoke_fails_on_a_live_message_that_is_not_answered(deploy: Deploy) -> N
 
 
 def test_verify_stops_when_the_service_does_not_answer(deploy: Deploy) -> None:
+    """A spending limit that pauses the service looks like this: Google answers, not the API."""
     result = deploy.run("verify", FAKE_HEALTH_FAIL="1")
     assert result.returncode != 0
+    assert "the service is down. If a budget's spending limit paused it" in result.stderr
     assert "https://redteam-api-xyz-uc.a.run.app" not in result.stdout
+
+
+def test_smoke_tells_the_models_daily_quota_from_a_failure(deploy: Deploy) -> None:
+    body = '{"error":"model_daily_quota","message":"Live mode is paused until midnight"}'
+    result = deploy.run("smoke", FAKE_CHAT_CODE="503", FAKE_CHAT_BODY=body)
+    assert result.returncode != 0 and "smoke again after midnight Pacific" in result.stderr
+    other = deploy.run(
+        "smoke", FAKE_CHAT_CODE="503", FAKE_CHAT_BODY='{"error":"agent_unavailable"}'
+    )
+    assert other.returncode != 0 and "got 503, not 200" in other.stderr
 
 
 @pytest.mark.parametrize("account", ["redteam-api-run", "someone"])

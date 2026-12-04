@@ -26,7 +26,10 @@ The account owner creates, in this order:
 
 1. A billing account and a **US$ 1 budget alert** on all projects, with every savings option
    unticked (with the trial credits ticked, the alert never fires). The alert only warns; the
-   limits above are what keep the spend at zero.
+   limits above are what keep the spend at zero. This project's account is a **paid** one, with
+   no trial credits: anything past a free tier is charged for real. It has an alert of R$ 1 and,
+   for each service of the project, a budget of R$ 6 a month with a spending limit that pauses
+   the service (checked on 04/12/2026).
 2. A project, with the Cloud Run, Artifact Registry, Secret Manager, Cloud Resource Manager and
    IAM APIs on.
 3. Two service accounts:
@@ -87,6 +90,12 @@ demo's build as `VITE_API_URL`.
   attacks). Keeping the counts would need a store outside the instance (Firestore, for one).
 - **One free quota.** The site cap (`LIVE_SITE_DAILY=40`, about 100 model calls) shares the AI
   Studio project's daily quota with any suite run on Gemini.
+- **A paused service is down, not broken.** When a budget's spending limit pauses a service, or
+  billing is off, Google answers instead of the API. `verify` and `smoke` then stop with "the
+  service is down", and the demo shows live mode as offline, not as an agent error.
+- **Images.** Each deploy stores one image of about 80 MB in Artifact Registry; the cleanup policy
+  keeps the 3 newest, so the repository stays under the 0.5 GB free tier (118 MB with 2 images,
+  04/12).
 - **Size.** 1 vCPU and 512 MiB; the container uses about 100 MiB idle. 8 requests at a time; the
   free plan's 15 model calls a minute are the tighter limit.
 
