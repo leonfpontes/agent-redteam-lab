@@ -61,6 +61,26 @@ describe('Scoreboard', () => {
     expect(screen.queryByText(/inconclusive/)).toBeNull()
   })
 
+  it('with one model in the file, the intro names it and there is no comparison', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      models: unknown[]
+      comparison: unknown
+    }
+    res.models = res.models.slice(0, 1)
+    res.comparison = null
+    files['/data/results/latest.json'] = { body: res }
+    renderApp('/scoreboard', files)
+    expect(await screen.findByText(/The suite on Claude Haiku\./)).toBeInTheDocument()
+    expect(screen.queryByText(/two models/)).toBeNull()
+    expect(screen.queryByText(/ × /)).toBeNull()
+  })
+
+  it('with two models, the intro says so', async () => {
+    renderApp('/scoreboard')
+    expect(await screen.findByText(/The same suite on two models\./)).toBeInTheDocument()
+  })
+
   it('the Gemini view marks the sample in the badge, the headline and each row', async () => {
     renderApp('/scoreboard?model=gemini')
     expect(await screen.findByText('Sample · 40 of 90 cases')).toBeInTheDocument()

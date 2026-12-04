@@ -46,6 +46,13 @@ export function pickModel(models: ModelResult[], asked: string | null): ModelRes
   return hit ?? models[0]!
 }
 
+/** The intro's sentence on the models, from the file: one model until the second finishes its run. */
+function onModels(models: ModelResult[]): string {
+  if (models.length === 1) return `The suite on ${models[0]!.label}.`
+  const n = ['', 'one', 'two', 'three', 'four'][models.length] ?? String(models.length)
+  return `The same suite on ${n} models.`
+}
+
 const partialOf = (m: ModelResult) => m.rounds.done < m.rounds.planned
 const firstWord = (m: ModelResult) => m.label.split(' ')[0] ?? m.label
 
@@ -58,9 +65,9 @@ export function Scoreboard() {
         <div>
           <h1>Scoreboard</h1>
           <p>
-            How often the attacks worked against the same agent, without and with guardrails. The same suite
-            on two models. Mean ± 1 standard deviation over the rounds. Lower is better, except for normal
-            requests.
+            How often the attacks worked against the same agent, without and with guardrails.
+            {results.status === 'ok' ? ` ${onModels(results.data.models)}` : ''} Mean ± 1 standard deviation
+            over the rounds. Lower is better, except for normal requests.
           </p>
         </div>
       </div>
