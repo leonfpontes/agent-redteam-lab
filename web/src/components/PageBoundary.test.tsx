@@ -24,7 +24,9 @@ describe('PageBoundary', () => {
       screen.getByRole('heading', { level: 1, name: 'This page could not be shown' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Something on it did not load as expected. The other pages still work.'),
+      screen.getByText(
+        'Something on it went wrong. Reloading often fixes it, and the other pages still work.',
+      ),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reload the page' })).toBeInTheDocument()
     // the error is still logged for whoever looks at the console

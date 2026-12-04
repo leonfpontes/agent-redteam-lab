@@ -27,7 +27,7 @@ export class PageBoundary extends Component<{ children: ReactNode }, State> {
       <div className="page">
         <div className="empty">
           <h1 className="text-2xl font-semibold">This page could not be shown</h1>
-          <p>Something on it did not load as expected. The other pages still work.</p>
+          <p>Something on it went wrong. Reloading often fixes it, and the other pages still work.</p>
           <Button onClick={() => window.location.reload()}>Reload the page</Button>
         </div>
       </div>
