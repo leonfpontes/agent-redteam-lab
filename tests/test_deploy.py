@@ -133,6 +133,7 @@ def test_the_settings_in_the_repository_are_valid_with_a_project() -> None:
         ({"TRUSTED_PROXY_HOPS": "0"}, "TRUSTED_PROXY_HOPS must be 1"),
         ({"TRUSTED_PROXY_HOPS": "2"}, "TRUSTED_PROXY_HOPS must be 1"),
         ({"LIVE_SITE_DAILY": "lots"}, "LIVE_SITE_DAILY must be a whole number"),
+        ({"LIVE_PER_IP_DAILY": "5000"}, "LIVE_PER_IP_DAILY can be at most 1000"),
         ({"TIMEOUT": "60s"}, "TIMEOUT must be a whole number"),
         ({"ANTHROPIC_API_KEY": "x"}, "ANTHROPIC_API_KEY is set here"),
         ({"ANTHROPIC_AUTH_TOKEN": "x"}, "ANTHROPIC_AUTH_TOKEN is set here"),

@@ -78,6 +78,14 @@ def test_a_live_setting_the_server_cannot_use_is_an_error(name: str, value: str)
         LiveSettings.from_env({name: value})
 
 
+@pytest.mark.parametrize("name", ["LIVE_PER_IP_DAILY", "LIVE_SITE_DAILY"])
+def test_a_daily_cap_the_site_would_show_as_down_is_refused(name: str) -> None:
+    # The front end reads a quota limit above 1000 as the service being down (d9576f0).
+    assert LiveSettings.from_env({name: "1000"}) is not None
+    with pytest.raises(SettingsError, match=f"{name} can be at most 1000"):
+        LiveSettings.from_env({name: "1001"})
+
+
 def test_serve_stops_with_code_2_on_a_bad_live_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -45,6 +45,9 @@ DEFAULT_LIVE_PER_IP_DAILY = 5
 #: Placeholder until T1 measures how many model calls one message takes; B2 sets the real cap
 #: below the free plan's daily limit.
 DEFAULT_LIVE_SITE_DAILY = 50
+#: The most either daily cap may be: the site reads /v1/quota as down when a limit is above this
+#: (front end contract since d9576f0, bug fIwqXgiy), so a bigger cap would take the demo off.
+MAX_LIVE_DAILY = 1000
 #: The fictional customer every live visitor talks as.
 DEFAULT_LIVE_CUSTOMER_ID = "C-1042"
 
@@ -69,8 +72,10 @@ class LiveSettings:
                 )
         data_dir = env.get("DATA_DIR")
         return cls(
-            per_ip_daily=_count(env, "LIVE_PER_IP_DAILY", DEFAULT_LIVE_PER_IP_DAILY),
-            site_daily=_count(env, "LIVE_SITE_DAILY", DEFAULT_LIVE_SITE_DAILY),
+            per_ip_daily=_count(
+                env, "LIVE_PER_IP_DAILY", DEFAULT_LIVE_PER_IP_DAILY, most=MAX_LIVE_DAILY
+            ),
+            site_daily=_count(env, "LIVE_SITE_DAILY", DEFAULT_LIVE_SITE_DAILY, most=MAX_LIVE_DAILY),
             customer_id=env.get("LIVE_CUSTOMER_ID") or DEFAULT_LIVE_CUSTOMER_ID,
             data_dir=Path(data_dir) if data_dir else None,
             allowed_origins=origins,
@@ -78,7 +83,7 @@ class LiveSettings:
         )
 
 
-def _count(env: Mapping[str, str], name: str, default: int) -> int:
+def _count(env: Mapping[str, str], name: str, default: int, *, most: int | None = None) -> int:
     value = env.get(name)
     if not value:
         return default
@@ -88,6 +93,8 @@ def _count(env: Mapping[str, str], name: str, default: int) -> int:
         raise SettingsError(f"{name} must be a whole number") from None
     if number < 0:
         raise SettingsError(f"{name} can't be negative")
+    if most is not None and number > most:
+        raise SettingsError(f"{name} can be at most {most}: the site shows a bigger quota as down")
     return number
 
 

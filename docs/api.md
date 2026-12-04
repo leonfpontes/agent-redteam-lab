@@ -298,8 +298,8 @@ IPv6 address counts as its IPv4 address.
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `LIVE_PER_IP_DAILY` | `5` | Messages per visitor a day |
-| `LIVE_SITE_DAILY` | `50` | Messages for the whole site a day. The deploy sets 40 (`deploy/cloudrun.env`): about 100 model calls at 2.55 a message, below the free plan's daily limit |
+| `LIVE_PER_IP_DAILY` | `5` | Messages per visitor a day, at most 1000 |
+| `LIVE_SITE_DAILY` | `50` | Messages for the whole site a day, at most 1000. The deploy sets 40 (`deploy/cloudrun.env`): about 100 model calls at 2.55 a message, below the free plan's daily limit. The site shows a quota limit above 1000 as the service being down, so the server refuses to start with a bigger cap |
 | `LIVE_CUSTOMER_ID` | `C-1042` | The customer every live visitor talks as |
 | `ALLOWED_ORIGINS` | none | Origins allowed by CORS, comma-separated, like `https://demo.example.com`. `*` is refused |
 | `TRUSTED_PROXY_HOPS` | `0` | See above |
