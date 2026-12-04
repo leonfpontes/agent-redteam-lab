@@ -1382,7 +1382,8 @@ footer.site .legal {
 }
 .side {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  /* the two cards of a row take the same height */
+  align-items: stretch;
 }
 /* Two by two at every width above a phone: the page is at most 1152 px wide, so four cards in a row
    left the cost table about 250 px, where its numbers touched and "6.82 min" broke in two. */
@@ -1393,6 +1394,13 @@ footer.site .legal {
   .cost td.num,
   .cost th.num {
     padding-left: 8px;
+  }
+}
+/* A small Android (360 px) leaves the table 286 px: one size smaller, head and numbers, so it fits. */
+@media (max-width: 399px) {
+  .cost td,
+  .cost th {
+    font-size: 13px;
   }
 }
 .sb-table th.num {
