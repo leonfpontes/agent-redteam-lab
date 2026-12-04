@@ -84,6 +84,72 @@ describe('Scoreboard', () => {
     expect(await axe(container)).toEqual([])
   })
 
+  it('a model still running is named with its note and no number, and is not a tab', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      models: { id: string; key: string }[]
+      comparison: unknown
+      in_progress?: unknown
+    }
+    res.models = res.models.slice(0, 1)
+    res.comparison = null
+    res.in_progress = [
+      {
+        id: 'gemini-3.5-flash-lite',
+        key: 'gemini',
+        label: 'Gemini Flash-Lite',
+        note: '3 rounds on the free plan, spread over days by its daily limit; its numbers appear when they finish.',
+      },
+    ]
+    files['/data/results/latest.json'] = { body: res }
+    const { container } = renderApp('/scoreboard', files)
+    // the intro does not repeat it: the badge and the note are enough (design review, 04/12)
+    expect(await screen.findByText(/The suite on Claude Haiku\. Mean/)).toBeInTheDocument()
+    expect(screen.queryByText(/still running/)).toBeNull()
+    const bar = container.querySelector('.model-bar') as HTMLElement
+    const badge = within(bar).getByText('Gemini Flash-Lite · in progress')
+    expect(badge).toHaveClass('in-progress')
+    const note = within(bar).getByText(/spread over days by its daily limit/)
+    expect(note.closest('p')).toHaveTextContent(
+      'Gemini Flash-Lite, in progress: 3 rounds on the free plan, spread over days by its daily limit; its numbers appear when they finish.',
+    )
+    // no number for it: no tab, no table, no cost line
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('table', { name: /Gemini/ })).toBeNull()
+    expect(screen.getByRole('table', { name: 'Claude Haiku' })).toBeInTheDocument()
+    expect(badge).not.toHaveTextContent(/\d/)
+    expect(await axe(container)).toEqual([])
+  })
+
+  it('with two models on the page, a third still running sits next to the tabs, not among them', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      in_progress?: unknown
+    }
+    res.in_progress = [
+      { id: 'gpt-mini', key: 'gpt', label: 'GPT Mini', note: 'Its rounds are still running.' },
+    ]
+    files['/data/results/latest.json'] = { body: res }
+    const { container } = renderApp('/scoreboard', files)
+    expect(await screen.findByText(/The same suite on two models\. Mean/)).toBeInTheDocument()
+    expect(screen.queryByText(/GPT Mini/, { selector: '.page-h p' })).toBeNull()
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Claude Haiku',
+      'Gemini Flash Lite',
+    ])
+    expect(screen.getByText('GPT Mini · in progress')).toBeInTheDocument()
+    expect(screen.getByText(/Its rounds are still running\./)).toBeInTheDocument()
+    expect(await axe(container)).toEqual([])
+  })
+
+  it('with no model in progress there is no in-progress line', async () => {
+    renderApp('/scoreboard')
+    await screen.findByRole('table', { name: 'Claude Haiku' })
+    expect(screen.queryByText(/in progress/)).toBeNull()
+    expect(screen.queryByText(/still running/)).toBeNull()
+    expect(document.querySelector('.in-progress, .in-progress-note')).toBeNull()
+  })
+
   it('with one model, a ?model= that is not in the file shows that model, with no error', async () => {
     const files = exampleFiles()
     const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {

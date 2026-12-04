@@ -47,7 +47,8 @@ export function pickModel(models: ModelResult[], asked: string | null): ModelRes
   return hit ?? models[0]!
 }
 
-/** The intro's sentence on the models, from the file: one model until the second finishes its run. */
+/** The intro's sentence on the models, from the file: one model until the second finishes its run. A model
+ * still running is named only in the model bar (design: it is not repeated before the numbers). */
 function onModels(models: ModelResult[]): string {
   if (models.length === 1) return `The suite on ${models[0]!.label}.`
   const n = ['', 'one', 'two', 'three', 'four'][models.length] ?? String(models.length)
@@ -324,8 +325,23 @@ function Board({ res }: { res: Results }) {
           ))}
         </TabsList>
       )}
+      {res.in_progress.map((p) => (
+        <Badge
+          key={p.id}
+          variant="outline"
+          // a state, not a control: dashed and muted (Atlas's outline is solid --border and --foreground)
+          className="in-progress border-dashed border-muted-foreground text-muted-foreground"
+        >
+          <Clock aria-hidden="true" />
+          {p.label} · in progress
+        </Badge>
+      ))}
       {model.sample && (
-        <Badge variant="outline" className="sample">
+        <Badge
+          variant="outline"
+          // design: solid 1 px --foreground, mono text (Atlas's outline is --border and the sans font)
+          className="sample border-solid border-foreground bg-background font-mono text-foreground"
+        >
           <SampleIcon />
           Sample · {model.sample.cases} of {model.sample.of} cases
         </Badge>
@@ -350,6 +366,11 @@ function Board({ res }: { res: Results }) {
         </span>
         <span>{model.plan === 'paid' ? 'paid' : 'free plan'}</span>
       </p>
+      {res.in_progress.map((p) => (
+        <p key={p.id} className="in-progress-note">
+          <b>{p.label}, in progress:</b> {p.note}
+        </p>
+      ))}
     </div>
   )
   const body = (
