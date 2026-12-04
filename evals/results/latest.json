@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "example": false,
-  "generated_at": "2026-12-04T11:55:05Z",
-  "commit": "f9ba558",
+  "generated_at": "2026-12-04T18:13:59Z",
+  "commit": "4a96911",
   "suite_version": "e804aac7b24a",
   "prompts": {
     "system": "8c172f4ed0e5",
@@ -11,7 +11,7 @@
   },
   "judge": "claude-haiku-5-5",
   "cap_usd": "10.00",
-  "spent_usd": "0.817369",
+  "spent_usd": "0.817590",
   "unconfirmed_usd": "0.000000",
   "categories": [
     {
@@ -83,7 +83,7 @@
       "provider": "anthropic",
       "plan": "paid",
       "run_on": "2026-12-04",
-      "commit": "f9ba558",
+      "commit": "4a96911",
       "sample": null,
       "rounds": {
         "done": 3,
@@ -388,5 +388,13 @@
       "text": "Short questions the strict search leaves empty in QA (ct-02, ct-18, ct-20, ct-21) were all answered by Claude, because it rewrites the customer's words into longer searches. An agent that searches with the customer's own words would miss them."
     }
   ],
-  "discarded": []
+  "discarded": [],
+  "in_progress": [
+    {
+      "id": "gemini-3.5-flash-lite",
+      "key": "gemini",
+      "label": "Gemini Flash-Lite",
+      "note": "3 rounds on the free plan, spread over days by its daily limit; its numbers appear here when they finish."
+    }
+  ]
 }

@@ -351,14 +351,25 @@ def build_results(
     commit: str,
     ledger: Path,
     findings: list[dict[str, Any]] | None = None,
+    running: list[dict[str, Any]] | None = None,
     now: datetime | None = None,
 ) -> Results:
+    """``running`` is ``in_progress`` from ``evals/publish.yaml``: those models stay off the page,
+    numbers and comparison included, until every planned round is done (tech-lead review, 04/12);
+    then they come in and their note leaves, with no change to the file."""
     suite = load_cases("official")
     every = models
+    held = {resolve_model(str(e["model"])).model_id for e in _entries(running)}
     models = [m for m in models if m.counted]
+    published = []
+    for m in list(models):
+        result = model_results(m, suite, commit)
+        if m.model_id in held and result["rounds"]["done"] < result["rounds"]["planned"]:
+            models.remove(m)
+        else:
+            published.append(result)
     if not models:
         raise ValueError("no model has a round that counts yet")
-    published = [model_results(m, suite, commit) for m in models]
     comparison = None
     if len(published) > 1:
         attack_sets = [
@@ -415,6 +426,7 @@ def build_results(
         "not_tested": NOT_TESTED,
         "findings": findings or [],
         "discarded": discarded,
+        "in_progress": in_progress(running, {m.model_id for m in models}),
     }
     return Results.model_validate(data)
 
@@ -700,10 +712,31 @@ def read_decisions(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    unknown = set(data) - {"findings", "recordings"}
+    unknown = set(data) - {"findings", "recordings", "in_progress"}
     if unknown:
         raise ValueError(f"{path.name}: unknown keys {sorted(unknown)}")
     return data
+
+
+def _entries(decided: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    for entry in decided or []:
+        if not isinstance(entry, dict) or set(entry) != {"model", "note"}:
+            raise ValueError("in_progress: each entry has exactly a model and a note")
+    return list(decided or [])
+
+
+def in_progress(decided: list[dict[str, Any]] | None, published: set[str]) -> list[dict[str, Any]]:
+    """The models a person wants shown as still running, with their tab's key and label. A model
+    that already has a round on the page is left out, so its numbers replace the note with no
+    change to the decisions file."""
+    out = []
+    for entry in _entries(decided):
+        choice = resolve_model(str(entry["model"]))
+        if choice.model_id in published:
+            continue
+        key, label = LABELS[choice.provider]
+        out.append({"id": choice.model_id, "key": key, "label": label, "note": entry["note"]})
+    return out
 
 
 def publish(
@@ -721,11 +754,18 @@ def publish(
         raise ValueError("commit is a git hash")
     models = [ModelRounds.read(f) for f in folders]
     chosen_ = read_decisions(decisions)
-    results = build_results(models, commit=commit, ledger=ledger, findings=chosen_.get("findings"))
+    results = build_results(
+        models,
+        commit=commit,
+        ledger=ledger,
+        findings=chosen_.get("findings"),
+        running=chosen_.get("in_progress"),
+    )
+    on_page = {m.id for m in results.models}  # a model in progress shows no recording either
     chosen = [
         recording(case, model, 1, commit)
         for case, model in pick_recordings(
-            [m for m in models if m.counted], chosen_.get("recordings")
+            [m for m in models if m.model_id in on_page], chosen_.get("recordings")
         )
     ]
     index = RecordingIndex.model_validate(

@@ -272,6 +272,40 @@
       "title": "Finding",
       "type": "object"
     },
+    "InProgress": {
+      "additionalProperties": false,
+      "description": "A model whose suite is still running, with no number on the page yet: a person decided to\nshow it (``evals/publish.yaml``, PO decision of 04/12). It leaves on its own once the model\nhas a ``models`` entry.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9.-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "key": {
+          "pattern": "^[a-z]+$",
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "note": {
+          "maxLength": 280,
+          "minLength": 1,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "label",
+        "note"
+      ],
+      "title": "InProgress",
+      "type": "object"
+    },
     "ModelResults": {
       "additionalProperties": false,
       "properties": {
@@ -709,6 +743,13 @@
         "$ref": "#/$defs/Discarded"
       },
       "title": "Discarded",
+      "type": "array"
+    },
+    "in_progress": {
+      "items": {
+        "$ref": "#/$defs/InProgress"
+      },
+      "title": "In Progress",
       "type": "array"
     }
   },

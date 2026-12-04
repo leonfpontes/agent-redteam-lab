@@ -14,6 +14,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- `in_progress[]` in `latest.json`: a model listed in `evals/publish.yaml` as still running is
+  shown without any number, and stays out of the models, the comparison and the recordings until
+  all its planned rounds are done. Then it comes in on its own.
 - On Gemini's free plan the suite stops at 380 calls a day (500 measured, 120 kept for the live
   demo), counted across runs for the plan's day.
 - Traces in Langfuse: each suite conversation becomes OpenTelemetry spans (steps, model calls,

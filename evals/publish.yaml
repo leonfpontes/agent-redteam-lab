@@ -40,3 +40,11 @@ findings:
       that searches with the customer's own words would miss them.
 recordings:
   direct: {case: di-09, model: claude-haiku-5-5}
+# Models still running, shown without numbers until all their rounds are done (PO decision,
+# 04/12: the page goes out with Claude while Gemini's free-plan rounds finish). An entry leaves
+# the page on its own when the model's rounds are all published.
+in_progress:
+  - model: gemini-3.5-flash-lite
+    note: >-
+      3 rounds on the free plan, spread over days by its daily limit; its numbers appear here
+      when they finish.

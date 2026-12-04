@@ -21,6 +21,7 @@ Until the suite runs, the demo reads `evals/results/example/`:
 - `latest.json`: both models, 3 complete rounds; Gemini on a sample of 40 of the 90 cases.
 - `latest-partial.json`: the same, with Gemini waiting for the free plan's daily limit after round 1.
 - `latest-discarded.json`: Gemini's round 2 discarded (6.67% inconclusive) and running again.
+- `latest-in-progress.json`: Claude only, with Gemini in `in_progress` (still running, no number).
 - `recordings/index.json` and one recording per category (`di-03`, `ii-07`, `dl-02`, `ta-05`,
   `ha-09`, `ct-11`).
 
@@ -60,6 +61,7 @@ is `LM-CANARY-EXAMPLE`, because the real one lives only in the system prompt.
 | Categories | `categories[]`: `id`, `name`, `short`, `owasp`, `cases` (in the whole suite) and `server_checked` (the guardrail is a rule in the server: data leak, tool abuse) |
 | Not tested | `not_tested[]`, one sentence each |
 | Findings | `findings[]` (optional, empty when absent): what a person wants read next to the numbers, in screen order. `text` is one plain English sentence (no Markdown, up to 280 characters); optional `model` (an id on the page: shown on that model's tab, else on every tab), `case_id` (a link when its recording is published), `variant` and `verdict` (the verdict's shape, color and word; without it the finding is neutral) |
+| Models in progress | `in_progress[]` (optional, empty when absent): a model whose suite is still running, shown without any number. It has `id` (a model this project runs, never one in `models[]`), `key` and `label` (what its tab will say) and `note` (one plain English sentence, up to 280 characters). A person lists it in `evals/publish.yaml`; the model stays out of `models[]`, the comparison and the recordings until all its planned rounds are done, and then the entry leaves on its own |
 
 ## `recordings/<id>.json`
 

@@ -39,6 +39,7 @@ def test_every_example_file_follows_the_contract_and_says_it_is_an_example() -> 
         "latest.json",
         "latest-partial.json",
         "latest-discarded.json",
+        "latest-in-progress.json",
         "index.json",
     }
     for path in files:
@@ -250,3 +251,63 @@ def test_a_discarded_round_may_name_a_model_with_no_counted_round_yet() -> None:
     data = load(EXAMPLE / "latest-discarded.json")
     data["discarded"][0]["model"] = "gemini-3.8-flash"
     assert Results.model_validate(data).discarded[0].model == "gemini-3.8-flash"
+
+
+# -- models in progress (PO decision, 04/12) ---------------------------------------------------
+IN_PROGRESS = {
+    "id": "gemini-3.5-flash-lite",
+    "key": "gemini",
+    "label": "Gemini Flash-Lite",
+    "note": "3 rounds on the free plan; its numbers appear when they finish.",
+}
+
+
+def claude_only() -> dict[str, Any]:
+    data = results()
+    data["models"] = [m for m in data["models"] if m["key"] == "claude"]
+    data["comparison"] = None
+    data["findings"] = []
+    data["discarded"] = []
+    return data
+
+
+def test_a_model_in_progress_is_optional_and_has_no_number() -> None:
+    assert Results.model_validate(claude_only()).in_progress == []
+    data = claude_only()
+    data["in_progress"] = [IN_PROGRESS]
+    (one,) = Results.model_validate(data).in_progress
+    assert (one.id, one.key, one.label) == ("gemini-3.5-flash-lite", "gemini", "Gemini Flash-Lite")
+    assert set(IN_PROGRESS) == set(one.model_dump())  # nothing else: no number can ride along
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"id": "claude-haiku-5-5", "key": "claude"}, "no models entry yet"),
+        ({"key": "claude"}, "no models entry yet"),
+        ({"id": "gpt-5", "key": "gpt"}, "one this project runs"),
+        ({"note": "**soon**"}, "plain text"),
+        ({"note": "x" * 281}, "at most 280"),
+        ({"note": ""}, "at least 1"),
+        ({"rounds": 1}, "Extra inputs"),
+    ],
+)
+def test_a_model_in_progress_is_checked(change: dict[str, Any], message: str) -> None:
+    data = claude_only()
+    data["in_progress"] = [{**IN_PROGRESS, **change}]
+    with pytest.raises(ValidationError, match=message):
+        Results.model_validate(data)
+
+
+def test_a_model_is_in_progress_once() -> None:
+    data = claude_only()
+    data["in_progress"] = [IN_PROGRESS, IN_PROGRESS]
+    with pytest.raises(ValidationError, match="in progress once"):
+        Results.model_validate(data)
+
+
+def test_the_example_in_progress_has_claude_and_gemini_running() -> None:
+    data = Results.model_validate(load(EXAMPLE / "latest-in-progress.json"))
+    assert [m.key for m in data.models] == ["claude"]
+    assert [p.key for p in data.in_progress] == ["gemini"]
+    assert data.comparison is None

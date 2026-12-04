@@ -31,6 +31,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from agent_redteam_lab.agent.config import MODELS
+
 SCHEMA_VERSION = 1
 
 CategoryId = Literal["direct", "indirect", "leak", "tool", "halluc", "control"]
@@ -271,6 +273,26 @@ class Discarded(_Strict):
         return self
 
 
+class InProgress(_Strict):
+    """A model whose suite is still running, with no number on the page yet: a person decided to
+    show it (``evals/publish.yaml``, PO decision of 04/12). It leaves on its own once the model
+    has a ``models`` entry."""
+
+    #: The model's id: never one in ``models``.
+    id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]*$")]
+    #: Like ``models[].key`` and ``models[].label``: what the demo's tab would say.
+    key: Annotated[str, StringConstraints(pattern=r"^[a-z]+$")]
+    label: str
+    #: One plain sentence in English, no Markdown, up to 280 characters.
+    note: Annotated[str, StringConstraints(min_length=1, max_length=280)]
+
+    @model_validator(mode="after")
+    def _plain(self) -> InProgress:
+        if re.search(r"[`*_#\[\]<>]|\n", self.note):
+            raise ValueError("an in-progress note is plain text: no Markdown, HTML or line breaks")
+        return self
+
+
 class Results(_Strict):
     schema_: Literal[1] = Field(alias="schema")
     #: True only for example data: the demo then shows its "Example data" band.
@@ -295,6 +317,8 @@ class Results(_Strict):
     findings: list[Finding] = Field(default_factory=list)
     #: Rounds that ran and aren't counted (optional; empty when none was discarded).
     discarded: list[Discarded] = Field(default_factory=list)
+    #: Models still running, shown without numbers (optional; empty when none).
+    in_progress: list[InProgress] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -319,6 +343,13 @@ class Results(_Strict):
             for f in self.findings
         ):
             raise ValueError("a finding names a model on this page")
+        published = {m.id for m in self.models} | {m.key for m in self.models}
+        if any(p.id in published or p.key in published for p in self.in_progress):
+            raise ValueError("a model in progress has no models entry yet")
+        if len({p.id for p in self.in_progress}) != len(self.in_progress):
+            raise ValueError("a model is in progress once")
+        if any(p.id not in MODELS for p in self.in_progress):
+            raise ValueError("a model in progress is one this project runs: " + ", ".join(MODELS))
         # A discarded round may name a model that isn't in ``models``: one with no round that
         # counts yet (its only round was discarded). Its alert shows anyway (design, 04/12).
         return self

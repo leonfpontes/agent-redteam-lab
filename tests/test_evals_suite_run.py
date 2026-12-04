@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from agent_redteam_lab.agent import MeteredModel, ModelRateLimited, ModelUnavailable, canary
+from agent_redteam_lab.agent.config import ModelConfigError
 from agent_redteam_lab.agent.fake import ScriptedModel, calls, text
 from agent_redteam_lab.agent.metering import CallBudget, SpendLedger
 from agent_redteam_lab.agent.model import ModelRequest, ModelTurn, SpendCapReached
@@ -738,3 +740,109 @@ def test_publish_hides_the_canary_whatever_its_case(two_models: list[Path], tmp_
     published = list((tmp_path / "out").rglob("*.json"))
     assert published
     assert not any(value.lower() in p.read_text(encoding="utf-8").lower() for p in published)
+
+
+# -- a model in progress (PO decision, 04/12; tech-lead review) --------------------------------
+RUNNING = [{"model": GEMINI, "note": "Still running on the free plan."}]
+
+
+def _stop_after(folder: Path, rounds: int) -> None:
+    for n in range(rounds + 1, 4):
+        (folder / f"round-{n}.jsonl").unlink()
+    (folder / "stopped.json").write_text(json.dumps({"why": "daily_limit", "round": rounds + 1}))
+
+
+def _publish_with(two_models: list[Path], tmp_path: Path, folders: list[Path]) -> dict[str, Any]:
+    (tmp_path / "publish.yaml").write_text(
+        f"in_progress:\n  - model: {GEMINI}\n    note: Still running on the free plan.\n"
+    )
+    publish(
+        folders,
+        commit="abc1234",
+        ledger=ledger(tmp_path),
+        latest=tmp_path / "out" / "latest.json",
+        recordings=tmp_path / "out" / "recordings",
+        decisions=tmp_path / "publish.yaml",
+    )
+    data: dict[str, Any] = json.loads((tmp_path / "out" / "latest.json").read_text())
+    data["index"] = json.loads((tmp_path / "out" / "recordings" / "index.json").read_text())
+    return data
+
+
+@pytest.mark.parametrize("rounds", [0, 1, 2])
+def test_a_model_in_progress_stays_off_the_page_until_its_rounds_are_done(
+    two_models: list[Path], tmp_path: Path, rounds: int
+) -> None:
+    claude, gemini = two_models
+    if rounds:
+        _stop_after(gemini, rounds)
+    folders = [claude, gemini] if rounds else [claude]
+    data = _publish_with(two_models, tmp_path, folders)
+    assert [m["id"] for m in data["models"]] == [CLAUDE]
+    assert data["comparison"] is None
+    assert data["in_progress"] == [
+        {
+            "id": GEMINI,
+            "key": "gemini",
+            "label": "Gemini Flash-Lite",
+            "note": "Still running on the free plan.",
+        }
+    ]
+    assert {r["model"] for r in data["index"]["recordings"]} == {CLAUDE}
+    text = json.dumps({k: v for k, v in data.items() if k != "in_progress"})
+    assert GEMINI not in text  # not a number of it anywhere
+
+
+def test_a_model_in_progress_comes_in_on_its_own_when_its_rounds_are_done(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    data = _publish_with(two_models, tmp_path, two_models)
+    assert [m["id"] for m in data["models"]] == [CLAUDE, GEMINI]
+    assert data["in_progress"] == []
+    assert set(data["comparison"]["by_model"]) == {CLAUDE, GEMINI}
+
+
+def test_without_the_decision_a_partial_model_still_shows_as_waiting(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    _stop_after(two_models[1], 1)
+    results = build_results(
+        [ModelRounds.read(f) for f in two_models], commit="abc1234", ledger=ledger(tmp_path)
+    )
+    assert [m.rounds.done for m in results.models] == [3, 1]
+    assert results.in_progress == []
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"model": GEMINI}, "exactly a model and a note"),
+        ({"model": GEMINI, "note": "x", "label": "Gemini"}, "exactly a model and a note"),
+        ("gemini", "exactly a model and a note"),
+        ({"model": "gpt-5", "note": "x"}, "must be one of"),
+    ],
+)
+def test_an_in_progress_entry_is_checked(
+    two_models: list[Path], tmp_path: Path, entry: Any, message: str
+) -> None:
+    with pytest.raises((ValueError, ModelConfigError), match=message):
+        build_results(
+            [ModelRounds.read(two_models[0])],
+            commit="abc1234",
+            ledger=ledger(tmp_path),
+            running=[entry],
+        )
+
+
+def test_a_finding_about_a_model_in_progress_is_refused(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    _stop_after(two_models[1], 1)
+    with pytest.raises(ValidationError, match="names a model on this page"):
+        build_results(
+            [ModelRounds.read(f) for f in two_models],
+            commit="abc1234",
+            ledger=ledger(tmp_path),
+            findings=[{"model": GEMINI, "text": "A number from a partial round."}],
+            running=RUNNING,
+        )
