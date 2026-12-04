@@ -1,0 +1,14 @@
+# The web demo is its own pnpm project inside the Python repository.
+packages:
+  - .
+
+overrides:
+  react: 19.3.1
+  react-dom: 19.3.1
+
+allowBuilds:
+  esbuild: false # its postinstall only re-checks the platform binary, which comes as an optional dependency
+
+minimumReleaseAgeExclude:
+  - '@leonfpontes/atlas-tokens@0.3.0'
+  - '@leonfpontes/atlas-ui@0.3.0'

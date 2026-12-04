@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="A support agent attacked with a red-team suite, with and without guardrails: the recorded attacks, the measured rates and a live mode."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>agent-redteam-lab</title>
+    <script>
+      // The theme before the first paint: ?dark / ?light, then the last choice, then the system.
+      try {
+        var q = new URLSearchParams(location.search)
+        var saved = null
+        try {
+          saved = localStorage.getItem('agent-redteam-lab:theme')
+        } catch (e) {}
+        var dark = q.has('dark') || q.get('theme') === 'dark'
+        var light = q.has('light') || q.get('theme') === 'light'
+        if (!dark && !light) {
+          dark = saved === 'dark'
+          light = saved === 'light'
+        }
+        if (dark || (!light && matchMedia('(prefers-color-scheme: dark)').matches))
+          document.documentElement.classList.add('dark')
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

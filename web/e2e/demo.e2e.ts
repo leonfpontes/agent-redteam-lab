@@ -1,0 +1,243 @@
+import { createRequire } from 'node:module'
+import { expect, test, type Page } from '@playwright/test'
+
+const PAGES = ['/attacks', '/attacks?cat=tool', '/scoreboard', '/scoreboard?model=gemini', '/live']
+
+/** Lines of visible text in an element: boxes that overlap vertically count as one line. */
+async function linesOf(page: Page, selector: string): Promise<{ text: string; lines: number }[]> {
+  return page.evaluate((sel) => {
+    return [...document.querySelectorAll<HTMLElement>(sel)]
+      .filter((el) => el.offsetParent !== null)
+      .map((el) => {
+        // the text only: an icon above the label (the bottom bar) is not a second line
+        const rects: DOMRect[] = []
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!n.textContent?.trim()) continue
+          const range = document.createRange()
+          range.selectNodeContents(n)
+          rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0))
+        }
+        const rows: { t: number; b: number }[] = []
+        for (const r of rects.sort((a, b) => a.top - b.top)) {
+          const row = rows.find((x) => r.top < x.b - 2 && r.bottom > x.t + 2)
+          if (row) {
+            row.t = Math.min(row.t, r.top)
+            row.b = Math.max(row.b, r.bottom)
+          } else rows.push({ t: r.top, b: r.bottom })
+        }
+        return { text: el.textContent?.trim() ?? '', lines: rows.length }
+      })
+  }, selector)
+}
+
+test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', async ({ page }, info) => {
+  const widths = info.project.name === 'phone' ? [360, 375, 412] : [1024, 1280, 1440, 1536, 1920]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const path of ['/attacks', '/scoreboard', '/live']) {
+      await page.goto(path)
+      await page.getByRole('heading', { level: 1 }).first().waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const items = await linesOf(
+        page,
+        'header[data-topbar] a, header[data-topbar] span, nav[aria-label="Product tabs"] a',
+      )
+      expect(
+        items.filter((i) => i.text && i.lines > 1),
+        `${width}px ${path}`,
+      ).toEqual([])
+      const header = await page.locator('header[data-topbar]').boundingBox()
+      expect(header?.height, `${width}px header`).toBeLessThanOrEqual(57)
+    }
+  }
+})
+
+test('no page scrolls sideways', async ({ page }) => {
+  // Live with the API answering, so the starters show (the longest texts on the page).
+  await page.route('**/v1/quota', (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ limit: 5, remaining: 4, resets_at: '2030-01-01T08:00:00Z', live: true }),
+    }),
+  )
+  for (const path of PAGES) {
+    await page.goto(path)
+    await page.getByRole('heading', { level: 1 }).first().waitFor()
+    if (path === '/live') await page.getByText('Or start from an attack in the suite').waitFor()
+    // Against the device width: a phone widens innerWidth (zooms out) when the page is too wide.
+    const device = page.viewportSize()!.width
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(device)
+  }
+})
+
+test('a long model id or version in a discarded alert stays inside the screen', async ({ page }) => {
+  // Longer than a phone's line: it may break, but the page never widens.
+  const long = 'gemini-3.5-flash-lite-preview-2026-12-04-experimental-build-0042'
+  await page.route('**/data/results/latest.json', async (r) => {
+    const res = (await (await r.fetch()).json()) as { models: { id: string }[]; discarded: unknown[] }
+    const own = res.models[0]!.id
+    res.discarded = [
+      {
+        model: long,
+        version: long,
+        round: 1,
+        at: '2030-01-02T10:00:00Z',
+        inconclusive_share: 0.07,
+        reason: 'x.',
+      },
+      {
+        model: own,
+        version: `${own}-${long}`,
+        round: 2,
+        at: '2030-01-02T10:00:00Z',
+        inconclusive_share: 0.07,
+        reason: 'x.',
+      },
+    ]
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(res) })
+  })
+  await page.goto('/scoreboard')
+  await expect(page.getByRole('alert')).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready)
+  const device = page.viewportSize()!.width
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(device)
+  // a short id still moves whole: none of the ids that fit on a line is split
+  const split = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[role=alert] .mono.id')]
+      .filter((e) => e.getBoundingClientRect().width < (e.parentElement?.clientWidth ?? 0) - 1)
+      .filter((e) => e.getClientRects().length > 1 || e.getBoundingClientRect().height > 30)
+      .map((e) => e.textContent),
+  )
+  expect(split).toEqual([])
+})
+
+test('on a phone, every control is at least 44 px tall', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'touch targets')
+  for (const path of PAGES) {
+    await page.goto(path)
+    await page.getByRole('heading', { level: 1 }).first().waitFor()
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('button, a[href], [role=tab], select, input, textarea')]
+        // links inside a sentence and the skip link (visible only on focus) are not controls
+        .filter(
+          (el) =>
+            el.offsetParent !== null &&
+            !el.classList.contains('sr-only') &&
+            !el.closest('p, dd, li .txt, .note, .src, footer p'),
+        )
+        .map((el) => ({
+          el: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40),
+          h: el.getBoundingClientRect().height,
+        }))
+        .filter((x) => x.h < 44),
+    )
+    expect(small, path).toEqual([])
+  }
+})
+
+test('Attacks: both agents side by side on a computer, stacked on a phone, the category picker on a phone', async ({
+  page,
+}, info) => {
+  await page.goto('/attacks?cat=indirect')
+  const without = page.getByRole('region', { name: 'Without guardrails', exact: true })
+  const withG = page.getByRole('region', { name: 'With guardrails', exact: true })
+  await expect(without).toBeVisible()
+  const a = (await without.boundingBox())!
+  const b = (await withG.boundingBox())!
+  if (info.project.name === 'phone') {
+    expect(b.y).toBeGreaterThan(a.y + a.height - 1)
+    await expect(page.getByRole('combobox', { name: 'Attack category' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Attack categories' })).toBeHidden()
+  } else {
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2)
+    expect(b.x).toBeGreaterThan(a.x + a.width)
+  }
+})
+
+test('Live without an API: the page says so and leads to the recorded attacks', async ({ page }) => {
+  await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
+  await page.goto('/live')
+  await expect(page.getByRole('alert')).toContainText('Live mode is not available right now')
+  await page.getByRole('link', { name: 'See the recorded attacks' }).click()
+  await expect(page).toHaveURL(/\/attacks$/)
+})
+
+test('text contrast passes in both themes, also in the empty, error and partial states', async ({ page }) => {
+  const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
+  // The scoreboard file with a discarded round and findings on the last model (both in contract 1).
+  const withExtras = (raw: string) => {
+    const o = JSON.parse(raw) as { models: { id: string; rounds: unknown }[] } & Record<string, unknown>
+    const last = o.models.at(-1)!
+    last.rounds = { done: 1, planned: 3, waiting: 'rerun', resumes_at: null }
+    o.discarded = [
+      {
+        model: last.id,
+        version: last.id,
+        round: 2,
+        at: '2030-01-02T21:40:00Z',
+        inconclusive_share: 0.0667,
+        reason: 'More than 5% had no clean verdict.',
+      },
+    ]
+    o.findings = [
+      { text: 'A finding for both models.' },
+      { text: 'A finding with a verdict.', model: last.id, verdict: 'worked' },
+      { text: 'An inconclusive one.', model: last.id, verdict: 'inconclusive' },
+    ]
+    return JSON.stringify(o)
+  }
+  const cases: {
+    path: string
+    data?: Record<string, { status: number; body: string }>
+    edit?: Record<string, (raw: string) => string>
+  }[] = [
+    { path: '/attacks' },
+    { path: '/scoreboard' },
+    { path: '/scoreboard?model=gemini' },
+    { path: '/live' },
+    { path: '/attacks', data: { 'recordings/index.json': { status: 404, body: '' } } },
+    { path: '/scoreboard', data: { 'results/latest.json': { status: 404, body: '' } } },
+    { path: '/scoreboard', data: { 'results/latest.json': { status: 200, body: 'not json' } } },
+    { path: '/attacks?cat=tool', data: { 'recordings/*-*.json': { status: 404, body: '' } } },
+    { path: '/scoreboard?model=gemini', edit: { 'results/latest.json': withExtras } },
+  ]
+  await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
+  const problems: string[] = []
+  for (const theme of ['dark', 'light']) {
+    for (const c of cases) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.route('**/v1/**', (r) => r.fulfill({ status: 503, body: '{"error":"agent_unavailable"}' }))
+      for (const [file, res] of Object.entries(c.data ?? {}))
+        await page.route(`**/data/${file}`, (r) => r.fulfill({ status: res.status, body: res.body }))
+      for (const [file, edit] of Object.entries(c.edit ?? {}))
+        await page.route(`**/data/${file}`, async (r) => {
+          const res = await r.fetch()
+          await r.fulfill({ response: res, body: edit(await res.text()) })
+        })
+      await page.goto(`${c.path}${c.path.includes('?') ? '&' : '?'}${theme}`)
+      await page.getByRole('heading', { level: 1 }).first().waitFor()
+      await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'))
+      if (c.edit) {
+        // the edited file reached the page: both extras are on screen
+        await expect(page.getByText('What we found')).toBeVisible()
+        await expect(page.getByText(/is not counted/)).toBeVisible()
+      }
+      await page.evaluate(() => document.fonts.ready)
+      await page.addScriptTag({ path: axe })
+      const found = await page.evaluate(async () => {
+        const w = window as unknown as {
+          axe: {
+            run: (ctx: Document, o: object) => Promise<{ violations: { nodes: { target: string[] }[] }[] }>
+          }
+        }
+        const r = await w.axe.run(document, { runOnly: ['color-contrast'] })
+        return r.violations.flatMap((v) => v.nodes.map((n) => n.target.join(' ')))
+      })
+      const label = [...Object.keys(c.data ?? {}), ...Object.keys(c.edit ?? {})].join(',') || 'ok'
+      problems.push(...found.map((t) => `${theme} ${c.path} [${label}]: ${t}`))
+    }
+  }
+  expect(problems).toEqual([])
+})
