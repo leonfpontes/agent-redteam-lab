@@ -53,12 +53,13 @@ test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', as
   }
 })
 
-test('the cost table: one line per cell, columns apart and no sideways scroll, from 1024 to 1920 and on a phone', async ({
+test('the cost table: one line per cell, columns apart and no sideways scroll, from 761 to 1920 and on a phone', async ({
   page,
 }, info) => {
   // At 1280 px its numbers once touched ("291400,076") and "6.82 min" broke in two.
   const phone = info.project.name === 'phone'
-  const widths = phone ? [360, 375, 412] : [1024, 1280, 1366, 1440, 1536, 1920]
+  // 761 to 900: two columns just above a phone, the narrowest cards on a computer (bug uUYfh266)
+  const widths = phone ? [360, 375, 412] : [761, 764, 768, 800, 900, 1024, 1280, 1366, 1440, 1536, 1920]
   // The real round's numbers (Claude Haiku, 04/12), wider than the example's: "6.82 min", "400,076".
   const real = { usd: '0.060285', calls: 291, input_tokens: 356158, output_tokens: 43918, minutes: 6.82 }
   await page.route('**/data/results/latest.json', async (r) => {
@@ -90,7 +91,8 @@ test('the cost table: one line per cell, columns apart and no sideways scroll, f
       const wrap = tab.parentElement!
       return { gap, scroll: wrap.scrollWidth, width: wrap.clientWidth }
     })
-    expect(m.gap, `${width}px: space between columns`).toBeGreaterThanOrEqual(phone ? 8 : 12)
+    // a card under 380 px sets its columns 8 px apart, a wider one 12 px
+    expect(m.gap, `${width}px: space between columns`).toBeGreaterThanOrEqual(m.width < 380 ? 8 : 12)
     expect(m.scroll, `${width}px: the table scrolls sideways`).toBeLessThanOrEqual(m.width)
   }
 })

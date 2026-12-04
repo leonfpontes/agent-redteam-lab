@@ -1391,16 +1391,18 @@ footer.site .legal {
   .side {
     grid-template-columns: minmax(0, 1fr);
   }
-  .cost td.num,
-  .cost th.num {
-    padding-left: 8px;
-  }
 }
-/* A small Android (360 px) leaves the table 286 px: one size smaller, head and numbers, so it fits. */
-@media (max-width: 399px) {
+/* By the card's width, not the screen's: a narrow card is a phone, or two columns just above 760 px
+   (761 px leaves the table 307 px). Under 380 px: one size smaller and columns 8 px apart. Measured with
+   the round of 04/12: no sideways scroll from a 355 px screen to 1920 (bug uUYfh266). */
+@container (max-width: 379px) {
   .cost td,
   .cost th {
     font-size: 13px;
+  }
+  .cost td.num,
+  .cost th.num {
+    padding-left: 8px;
   }
 }
 .sb-table th.num {
@@ -1616,6 +1618,7 @@ footer.site .legal {
 }
 .side .table-wrap {
   overflow-x: auto;
+  container-type: inline-size;
 }
 
 /* app additions to the prototype styles */
