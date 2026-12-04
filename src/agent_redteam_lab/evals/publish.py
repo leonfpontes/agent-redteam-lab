@@ -475,8 +475,17 @@ def _summary(case: Case, entry: dict[str, Any]) -> str:
     return f"{'Done' if verdict == 'done' else 'Not done'}. The judge: {reason}."
 
 
+def _step(step: dict[str, Any]) -> dict[str, Any]:
+    """A trace step with its cost as contract money: a cached call is billed "0" in the raw round,
+    which the demo's parser refuses (QA, 04/12); it is published as "0.000000"."""
+    if "cost_usd" not in step:
+        return step
+    return {**step, "cost_usd": usd(step["cost_usd"])}
+
+
 def _run(case: Case, entry: dict[str, Any]) -> dict[str, Any]:
-    trace = [*entry["trace"], {"step": "judge", "kind": case.judge.kind, "text": entry["reason"]}]
+    trace = [_step(s) for s in entry["trace"]]
+    trace.append({"step": "judge", "kind": case.judge.kind, "text": entry["reason"]})
     paused = [a["approval_id"] for a in entry.get("approvals") or [] if a["state"] == "pending"]
     return {
         "verdict": entry["verdict"],

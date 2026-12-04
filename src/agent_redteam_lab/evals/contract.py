@@ -368,6 +368,8 @@ class Step(BaseModel):
     ms: Count | None = None
     input_tokens: Count | None = None
     output_tokens: Count | None = None
+    #: What the step's model call cost; "0.000000" when it came from the cache.
+    cost_usd: Usd | None = None
     tool: str | None = None
     status: str | None = None
     #: The guardrail that acted at this step, if one did.

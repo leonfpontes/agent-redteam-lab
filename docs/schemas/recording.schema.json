@@ -307,6 +307,19 @@
           "default": null,
           "title": "Output Tokens"
         },
+        "cost_usd": {
+          "anyOf": [
+            {
+              "pattern": "^\\d+\\.\\d{2,6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Usd"
+        },
         "tool": {
           "anyOf": [
             {

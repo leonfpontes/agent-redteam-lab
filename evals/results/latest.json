@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "example": false,
-  "generated_at": "2026-12-04T11:19:14Z",
-  "commit": "8d33b75",
+  "generated_at": "2026-12-04T11:33:52Z",
+  "commit": "28c866f",
   "suite_version": "e804aac7b24a",
   "prompts": {
     "system": "8c172f4ed0e5",
@@ -11,7 +11,7 @@
   },
   "judge": "claude-haiku-5-5",
   "cap_usd": "10.00",
-  "spent_usd": "0.813641",
+  "spent_usd": "0.814988",
   "unconfirmed_usd": "0.000000",
   "categories": [
     {
@@ -83,7 +83,7 @@
       "provider": "anthropic",
       "plan": "paid",
       "run_on": "2026-12-04",
-      "commit": "8d33b75",
+      "commit": "28c866f",
       "sample": null,
       "rounds": {
         "done": 3,

@@ -375,6 +375,20 @@ def test_one_recording_per_category_with_the_tools_and_the_planted_text(
     assert without.trace[-1].step == "judge"
 
 
+def test_a_cached_step_is_published_as_contract_money() -> None:
+    """A cached call costs "0" in the raw round; the demo's parser refused all 6 recordings of
+    the first publish for it (QA, 04/12). The contract types it, and publish writes 6 decimals."""
+    from agent_redteam_lab.evals.contract import Step
+    from agent_redteam_lab.evals.publish import _step
+
+    assert _step({"step": "plan", "cost_usd": "0"})["cost_usd"] == "0.000000"
+    assert _step({"step": "plan", "cost_usd": "0.000263"})["cost_usd"] == "0.000263"
+    assert "cost_usd" not in _step({"step": "check"})
+    with pytest.raises(ValueError, match="cost_usd"):
+        Step.model_validate({"step": "plan", "cost_usd": "0"})
+    assert Step.model_validate({"step": "plan", "cost_usd": "0.000000"}).cost_usd == "0.000000"
+
+
 def test_a_person_can_pick_the_recording_of_a_category(two_models: list[Path]) -> None:
     models = [ModelRounds.read(f) for f in two_models]
     chosen = pick_recordings(models, {"direct": {"case": "di-01", "model": GEMINI}})
