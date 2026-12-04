@@ -132,6 +132,14 @@ export function Live() {
       setState({ kind: 'model' })
     } else if (out.kind === 'invalid') setState({ kind: 'rejected', message: out.message })
     else if (out.kind === 'down') {
+      if (out.reason === 'unreachable') {
+        // No answer from the API at all (network, or a page that is not its JSON, as when the host
+        // pauses the service): live mode is down, never "the agent could not answer". The meter goes
+        // too, as on a page that opens with the API down.
+        setQuota(null)
+        setState({ kind: 'down' })
+        return
+      }
       // Ask the quota again: it says whether the agent is gone or a limit closed, and what is left.
       const q = await getQuota()
       if (q) setQuota(q)

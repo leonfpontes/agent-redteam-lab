@@ -304,15 +304,49 @@ describe('Live', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('a refused connection is a failure, not a timeout', async () => {
-    const { user } = renderApp(
-      '/live',
-      files({ 'POST /v1/chat': () => Promise.reject(new TypeError('Failed to fetch')) }),
-    )
-    await send(user)
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('The live agent could not answer')
-    expect(screen.getByRole('textbox', { name: 'Your message' })).toBeEnabled()
+  // No answer from the API itself: a network error (also a response without CORS, in a browser), or
+  // a page that is not its JSON, as when the host's spend cap pauses the service (403 or 5xx). That
+  // is live mode down, never "the agent could not answer".
+  describe.each([
+    [
+      'a refused connection or a response without CORS',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+    ],
+    [
+      "the host's 403 page (no JSON)",
+      async () =>
+        new Response('<html>Service paused</html>', {
+          status: 403,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+    ],
+    ['a 500 with no body', async () => new Response(null, { status: 500 })],
+    [
+      'JSON without the API\'s "error"',
+      async () => new Response(JSON.stringify({ detail: 'x' }), { status: 502 }),
+    ],
+    ['a 200 that is not JSON', async () => new Response('ok', { status: 200 })],
+  ])('after Send, %s', (_, answer) => {
+    it('is live mode down: no agent error, the field closes, the recordings in its place', async () => {
+      const { container, user } = renderApp('/live', files({ 'POST /v1/chat': answer }))
+      await send(user, 'Refund it all')
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Live mode is not available right now')
+      expect(screen.queryByText(/could not answer/)).toBeNull()
+      expect(screen.queryByText(/of 5/)).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
+      expect(screen.getByRole('link', { name: 'See the recorded attacks' })).toBeInTheDocument()
+      expect(await axe(container)).toEqual([])
+    })
+  })
+
+  it.each([
+    ["the host's 403 page", { status: 403, raw: '<html>Service paused</html>' }],
+    ['JSON that is not a quota', { body: { detail: 'x' } }],
+  ])('on arrival, %s from /v1/quota is live mode down', async (_, answer) => {
+    renderApp('/live', files({ '/v1/quota': answer as Answer }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Live mode is not available right now')
+    expect(screen.queryByText(/could not answer/)).toBeNull()
   })
 
   it('no reply in 30 s says so, and the field stays on', async () => {

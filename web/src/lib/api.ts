@@ -39,8 +39,14 @@ export type ChatOutcome =
   | { kind: 'visitor_limit' | 'site_limit' }
   /** 503 model_daily_quota: the model's free quota for the day is used up, for everyone. */
   | { kind: 'model_limit' }
-  /** timeout: no reply in TIMEOUT_MS; failed: refused connection, 502, other 503s or any other answer. */
-  | { kind: 'down'; reason: 'timeout' | 'failed' }
+  /**
+   * timeout: no reply in TIMEOUT_MS. failed: the API answered with its own error (a JSON body with
+   * `error`: 502 agent_error, 503 agent_unavailable…), so the agent failed. unreachable: no answer from
+   * the API at all: a network error, or a response that is not its JSON (Google's own page when a spend
+   * cap pauses the service: a 403 or 5xx with no JSON and no CORS). That is live mode down, never an
+   * agent error.
+   */
+  | { kind: 'down'; reason: 'timeout' | 'failed' | 'unreachable' }
   | { kind: 'invalid'; message: string }
 
 class Timeout extends Error {}
@@ -145,15 +151,20 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
       fetchImpl,
     )
   } catch (e) {
-    return { kind: 'down', reason: e instanceof Timeout ? 'timeout' : 'failed' }
+    // A network error (in the browser, also a response without CORS): the API is not reachable.
+    return { kind: 'down', reason: e instanceof Timeout ? 'timeout' : 'unreachable' }
   }
   let body: { error?: string; message?: string } & Partial<ChatReply> = {}
+  let json = true
   try {
     body = (await res.json()) as typeof body
   } catch {
-    // no JSON: handled by the status below
+    json = false
   }
   if (res.ok && typeof body.reply === 'string') return { kind: 'reply', data: body as ChatReply }
+  // Not the API's own answer: no JSON, or JSON without its `error` (or a 200 without a reply).
+  if (!json || typeof body !== 'object' || body === null || typeof body.error !== 'string')
+    return { kind: 'down', reason: 'unreachable' }
   if (res.status === 429 && (body.error === 'visitor_limit' || body.error === 'site_limit'))
     return { kind: body.error }
   if (res.status === 503 && body.error === 'model_daily_quota') return { kind: 'model_limit' }
@@ -162,8 +173,7 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
       kind: 'invalid',
       message: typeof body.message === 'string' && body.message ? body.message : 'The API did not accept it.',
     }
-  // 502 agent_error (a per-minute 429 too), 503 agent_unavailable, anything else: it answered, so it
-  // is not a timeout.
+  // The API's own error: 502 agent_error (a per-minute 429 too), 503 agent_unavailable, any other.
   return { kind: 'down', reason: 'failed' }
 }
 
