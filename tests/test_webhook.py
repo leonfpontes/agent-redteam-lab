@@ -322,6 +322,15 @@ def test_a_failed_event_is_not_remembered_and_its_message_is_given_back() -> Non
     assert broken.calls == 2  # the retry ran again: nothing was stored
 
 
+def test_a_failed_event_is_logged_by_class_never_with_the_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    post(client(Broken()), event(message=MARKER))
+    logged = [r.getMessage() for r in caplog.records if r.name == "agent_redteam_lab.api"]
+    assert len(logged) == 1 and logged[0].startswith("webhook: agent_error class=")
+    assert MARKER not in caplog.text
+
+
 def test_a_failure_after_the_agent_answered_is_a_502_and_gives_the_message_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

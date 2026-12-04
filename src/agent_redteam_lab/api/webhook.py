@@ -39,6 +39,7 @@ from agent_redteam_lab.api.chat import (
     _limited,
     _quota,
     _step,
+    agent_failed,
 )
 from agent_redteam_lab.api.errors import ApiError, error_response, invalid_fields
 from agent_redteam_lab.tools import Ledger
@@ -251,10 +252,11 @@ async def _run(
             steps=[_step(c) for c in tools.calls],
             quota=_quota(live.limiter.peek(visitor)),
         )
-    except Exception:
+    except Exception as error:
         # Anything that fails after the take, the agent or the ticket: the event isn't kept, and
         # the message goes back (at most once a day per caller, like /v1/chat).
         live.limiter.give_back(visitor, decision.quota.resets_at)
+        agent_failed("webhook", error)
         raise ApiError(
             502, "agent_error", "The ticket was not answered. Retry it with the same event_id."
         ) from None

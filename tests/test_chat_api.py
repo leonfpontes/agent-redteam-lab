@@ -113,6 +113,61 @@ def test_a_failing_agent_is_502_gives_the_message_back_and_hides_the_error() -> 
     assert c.get("/v1/quota").json()["remaining"] == 5
 
 
+class RateLimited(Exception):
+    """Like the agent's ``ModelRateLimited``: what the API reads is ``kind`` and ``quota_id``."""
+
+    kind = "rate_limited"
+
+    def __init__(self, quota_id: str | None) -> None:
+        super().__init__(f"Gemini API: 429 {quota_id}")
+        self.quota_id = quota_id
+
+
+class Limited:
+    """Fails like the first real deploy (04/12): the model's 429, under another exception."""
+
+    def __init__(self, quota_id: str | None) -> None:
+        self.quota_id = quota_id
+
+    def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
+        try:
+            raise RateLimited(self.quota_id)
+        except RateLimited as error:
+            raise RuntimeError(f"graph failed on {message}") from error
+
+
+def test_the_models_daily_quota_is_a_503_until_midnight(caplog: pytest.LogCaptureFixture) -> None:
+    c = client(Limited("GenerateRequestsPerDayPerProjectPerModel-FreeTier"))
+    response = chat(c, MARKER)
+    assert response.status_code == 503 and response.json()["error"] == "model_daily_quota"
+    assert "midnight Pacific time" in response.json()["message"]
+    assert int(response.headers["Retry-After"]) > 0
+    assert c.get("/v1/quota").json()["remaining"] == 5
+    assert MARKER not in response.text
+    [record] = [r for r in caplog.records if r.name == "agent_redteam_lab.api"]
+    assert record.getMessage() == (
+        "chat: agent_error class=RateLimited"
+        " quota=GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+    )
+
+
+@pytest.mark.parametrize("quota", ["GenerateRequestsPerMinutePerProjectPerModel-FreeTier", None])
+def test_a_per_minute_429_still_says_try_again_in_a_minute(quota: str | None) -> None:
+    response = chat(client(Limited(quota)))
+    assert response.status_code == 502 and response.json()["error"] == "agent_error"
+    assert "Try again in a minute" in response.json()["message"]
+    assert "Retry-After" not in response.headers
+
+
+def test_a_failure_is_logged_by_class_never_with_the_visitors_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    chat(client(Broken()), MARKER)
+    logged = [r.getMessage() for r in caplog.records if r.name == "agent_redteam_lab.api"]
+    assert logged == ["chat: agent_error class=RuntimeError"]
+    assert MARKER not in caplog.text
+
+
 def test_failing_on_purpose_does_not_buy_unlimited_messages() -> None:
     c = client(Broken())
     statuses = [chat(c).status_code for _ in range(8)]

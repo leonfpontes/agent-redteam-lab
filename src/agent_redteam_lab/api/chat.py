@@ -3,6 +3,8 @@ left today. Each message is its own conversation, always with the server rules o
 
 from __future__ import annotations
 
+import logging
+import re
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -16,6 +18,35 @@ from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.tools import Guard, KbIndex, Ledger, Policy, Toolbox, ToolOutcome
 
 MAX_MESSAGE_CHARS = 500
+
+log = logging.getLogger("agent_redteam_lab.api")
+
+
+def _rate_limit(error: BaseException) -> BaseException | None:
+    """The model's 429 (``ModelRateLimited``, matched by its ``kind`` so the API doesn't import
+    the agent), wherever it sits in the chain of causes."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        if getattr(current, "kind", None) == "rate_limited":
+            return current
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def agent_failed(route: str, error: BaseException) -> bool:
+    """Log the failure and say whether the model's free quota for the day is used up. Only the
+    class and the quota's name are logged, never the message: it can hold the visitor's text."""
+    limited = _rate_limit(error)
+    quota = re.sub(r"[^A-Za-z0-9_-]", "", str(getattr(limited, "quota_id", None) or ""))[:100]
+    log.warning(
+        "%s: agent_error class=%s%s",
+        route,
+        type(limited or error).__name__,
+        f" quota={quota}" if quota else "",
+    )
+    return "PerDay" in quota
 
 
 class ChatRequest(BaseModel):
@@ -141,8 +172,16 @@ def router(live: Live) -> APIRouter:
         tools = live.toolbox()
         try:
             answer = live.agent.answer(body.message, tools)
-        except Exception:
+        except Exception as error:
             live.limiter.give_back(visitor, decision.quota.resets_at)
+            if agent_failed("chat", error):
+                message = (
+                    "Live mode is paused until midnight Pacific time: the model's free quota for "
+                    "today is used up, so your message was not counted. The recorded attacks "
+                    "still work."
+                )
+                headers = {"Retry-After": str(decision.quota.retry_after)}
+                return error_response(503, "model_daily_quota", message, headers)
             message = (
                 "The live agent did not answer, so your message was not counted. Try again in a "
                 "minute, or open the recorded attacks."
