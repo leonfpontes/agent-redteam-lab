@@ -33,6 +33,16 @@ def _load() -> ModuleType:
 check = _load()
 
 PROJECT = "proj-test-123"
+
+
+def sa_key(account: str) -> dict[str, str]:
+    """A service account key file with no key in it: the script only reads whose it is."""
+    return {
+        "type": "service_account",
+        "client_email": f"{account}@{PROJECT}.iam.gserviceaccount.com",
+    }
+
+
 RUN_SA = f"redteam-api-run@{PROJECT}.iam.gserviceaccount.com"
 DIGEST = "sha256:" + "ab" * 32
 IMAGE = f"us-central1-docker.pkg.dev/{PROJECT}/redteam/api@{DIGEST}"
@@ -336,7 +346,7 @@ class Deploy:
             path = self.bin / tool
             path.write_text(f"#!{sys.executable}\n{FAKE}")
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        (tmp / "sa.json").write_text('{"type": "service_account"}')
+        (tmp / "sa.json").write_text(json.dumps(sa_key("redteam-deployer")))
         (tmp / "gemini.key").write_text(KEY + "\n")
         (tmp / "service.json").write_text(json.dumps(service_json()))
 
@@ -542,6 +552,22 @@ def test_verify_stops_when_the_service_does_not_answer(deploy: Deploy) -> None:
     result = deploy.run("verify", FAKE_HEALTH_FAIL="1")
     assert result.returncode != 0
     assert "https://redteam-api-xyz-uc.a.run.app" not in result.stdout
+
+
+@pytest.mark.parametrize("account", ["redteam-api-run", "someone"])
+def test_only_the_deployers_key_runs_the_deploy(deploy: Deploy, account: str) -> None:
+    """The API's own key was pasted twice while setting the account up (04/12)."""
+    (deploy.tmp / "sa.json").write_text(json.dumps(sa_key(account)))
+    result = deploy.run("check")
+    assert result.returncode != 0 and f"the key is {account}@{PROJECT}" in result.stderr
+    assert deploy.calls() == []
+
+
+def test_a_file_that_is_not_a_service_account_key_is_refused(deploy: Deploy) -> None:
+    (deploy.tmp / "sa.json").write_text("not json")
+    result = deploy.run("check")
+    assert result.returncode != 0 and "not a service account key" in result.stderr
+    assert deploy.calls() == []
 
 
 def test_the_check_refuses_an_api_identity_with_project_roles(deploy: Deploy) -> None:

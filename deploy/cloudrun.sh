@@ -22,7 +22,8 @@ root="$(dirname "$here")"
 die() { echo "deploy: $*" >&2; exit 1; }
 step() { echo "== $*" >&2; }
 
-KNOWN=" PROJECT_ID REGION SERVICE REPOSITORY RUN_SERVICE_ACCOUNT SECRET_NAME CPU MEMORY CONCURRENCY
+KNOWN=" PROJECT_ID REGION SERVICE REPOSITORY RUN_SERVICE_ACCOUNT
+DEPLOY_SERVICE_ACCOUNT SECRET_NAME CPU MEMORY CONCURRENCY
 TIMEOUT AGENT_MODEL LIVE_PER_IP_DAILY LIVE_SITE_DAILY LIVE_CUSTOMER_ID ALLOWED_ORIGINS
 TRUSTED_PROXY_HOPS BUDGET_CONFIRMED "
 read_settings() {
@@ -46,6 +47,7 @@ read_settings "$here/cloudrun.env"
 if [ -n "${REDTEAM_PYTHON:-}" ]; then py=("$REDTEAM_PYTHON"); else py=(uv run --project "$root" --quiet python); fi
 
 run_email="${RUN_SERVICE_ACCOUNT}@${PROJECT_ID:-}.iam.gserviceaccount.com"
+deploy_email="${DEPLOY_SERVICE_ACCOUNT}@${PROJECT_ID:-}.iam.gserviceaccount.com"
 image="${REGION}-docker.pkg.dev/${PROJECT_ID:-}/${REPOSITORY}/api"
 
 # Every call names the project: nothing in your own environment can point it elsewhere.
@@ -54,6 +56,11 @@ g() { gcloud "$@" --project "$PROJECT_ID"; }
 login() {
   [ -n "${GCP_SA_KEY_FILE:-}" ] || die "GCP_SA_KEY_FILE is not set (the path of the deployer's JSON key)"
   [ -f "$GCP_SA_KEY_FILE" ] || die "GCP_SA_KEY_FILE is not a file"
+  # The API's own identity, or anyone else's key, must never run the deploy.
+  key_email="$("${py[@]}" -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("client_email", ""))' \
+    "$GCP_SA_KEY_FILE" 2>/dev/null || true)"
+  [ "$key_email" = "$deploy_email" ] \
+    || die "the key is ${key_email:-not a service account key}, not $deploy_email (guide, part 1.6)"
   # Docker's engine and plugins (buildx) before Docker gets an empty settings folder.
   docker_host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
   buildx="$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "buildx"}}{{.Path}}{{end}}{{end}}' 2>/dev/null || true)"

@@ -33,7 +33,8 @@ The account owner creates, in this order:
    - `redteam-deployer`, with Cloud Run Admin, Artifact Registry Administrator, Secret Manager
      Admin and Logs Viewer. It also needs Service Account User on `redteam-api-run`.
 4. A JSON key for `redteam-deployer`, kept as a file outside the repository and deleted after the
-   publication.
+   publication. The script refuses any other account's key, `redteam-api-run`'s above all: the
+   API's identity has no key.
 5. The Gemini key, in an AI Studio project **without billing** (with billing, Gemini leaves the
    free plan).
 
