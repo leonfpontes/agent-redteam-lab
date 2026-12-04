@@ -8,7 +8,9 @@ Three pages, all read from the suite's files (contract in [docs/results-contract
 - **Live**: the guarded agent on the live API (`docs/api.md`), within the daily limits.
 
 Until the suite writes `evals/results/latest.json` and `evals/recordings/`, the demo reads
-`evals/results/example/` and shows the "Example data" band.
+`evals/results/example/` and shows the "Example data" band. The e2e always builds with the
+example files (`DEMO_DATA=example`), so its checks do not change with each published round; the
+real files are opened with the page's own parser in `src/data/real-files.test.ts`.
 
 ```bash
 pnpm install
