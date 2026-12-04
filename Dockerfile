@@ -1,5 +1,5 @@
 # The API image for Cloud Run. Build: docker build -t agent-redteam-lab .
-FROM python:3.14-slim AS build
+FROM python:3.15-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /bin/uv
 # The amd64 image is built under emulation on a Mac; on a busy machine compiling the bytecode
 # passed uv's 60 s timeout (04/12).
@@ -11,7 +11,7 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
