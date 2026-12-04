@@ -307,7 +307,7 @@ describe('Live', () => {
   // No answer from the API itself: a network error (also a response without CORS, in a browser), or
   // a page that is not its JSON, as when the host's spend cap pauses the service (403 or 5xx). That
   // is live mode down, never "the agent could not answer".
-  describe.each([
+  describe.each<[string, () => Promise<Response>]>([
     [
       'a refused connection or a response without CORS',
       () => Promise.reject(new TypeError('Failed to fetch')),
@@ -342,6 +342,30 @@ describe('Live', () => {
           { status: 200 },
         ),
     ],
+    // a step the trace cannot draw: the page once went blank while drawing it
+    ...(
+      [
+        ['a null step', [null]],
+        ['a step that is text', ['get_order']],
+        ['a step without its status', [{ tool: 'get_order', args: {}, result: {}, guard: null }]],
+        ['a step with a guard that is not text', [{ tool: 'get_order', status: 'ok', guard: 7 }]],
+      ] as const
+    ).map(
+      ([name, steps]) =>
+        [
+          `a 200 with ${name}`,
+          async () =>
+            new Response(
+              JSON.stringify({
+                reply: 'Hi.',
+                steps,
+                trace_id: null,
+                quota: { limit: 5, remaining: 3, resets_at: 'x' },
+              }),
+              { status: 200 },
+            ),
+        ] as [string, () => Promise<Response>],
+    ),
   ])('after Send, %s', (_, answer) => {
     it('is live mode down: no agent error, the field closes, the recordings in its place', async () => {
       const { container, user } = renderApp('/live', files({ 'POST /v1/chat': answer }))

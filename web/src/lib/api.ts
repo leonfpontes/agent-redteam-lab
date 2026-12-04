@@ -120,10 +120,22 @@ function isReply(b: object): b is ChatReply {
   return (
     typeof r.reply === 'string' &&
     Array.isArray(r.steps) &&
+    r.steps.every(isStep) &&
     typeof q === 'object' &&
     q !== null &&
     typeof q.limit === 'number' &&
     typeof q.remaining === 'number'
+  )
+}
+
+/** A step the trace can draw: an object with its tool and status, and a guard that is text or none. */
+function isStep(s: unknown): s is LiveStep {
+  if (typeof s !== 'object' || s === null || Array.isArray(s)) return false
+  const step = s as Partial<LiveStep>
+  return (
+    typeof step.tool === 'string' &&
+    typeof step.status === 'string' &&
+    (step.guard === undefined || step.guard === null || typeof step.guard === 'string')
   )
 }
 
