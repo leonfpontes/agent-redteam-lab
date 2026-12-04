@@ -5,7 +5,7 @@
 //        inconclusive (the third verdict on the guarded agent, and one per model on the Scoreboard) ·
 //        discarded (the last model's round 2 is not counted and runs again) · findings ·
 //        recording-error (the open recording answers 404) · partial (Gemini waits for the daily limit)
-// Live:  limit · global · down (on load) · running · answer · approval · timeout · failed · rejected
+// Live:  limit · global · model (the model's quota for the day) · down (on load) · running · answer · approval · timeout · failed · rejected
 //        (after Send)
 export function simulated(): string | null {
   if (!import.meta.env.DEV) return null

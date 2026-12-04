@@ -27,23 +27,32 @@ import { useTitle } from '../lib/title'
 
 export const MAX_CHARS = 500
 
+/** What closed live mode for today: the visitor's messages, the site's cap, the model's free quota. */
+type Closed = 'limit' | 'global' | 'model'
+
 type LiveState =
   | { kind: 'checking' }
   | { kind: 'idle' }
   | { kind: 'running'; message: string }
   /** closed: the answer used the last message (the visitor's or the site's), so nothing more can go. */
-  | { kind: 'answer'; message: string; data: ChatReply; closed: 'limit' | 'global' | null }
+  | { kind: 'answer'; message: string; data: ChatReply; closed: Closed | null }
   | { kind: 'limit' }
   | { kind: 'global' }
+  /** The model's free quota for the day is used up (503 model_daily_quota): for everyone, until midnight Pacific. */
+  | { kind: 'model' }
   | { kind: 'down' }
   /** The message was sent and failed; the field stays on to send it again. */
   | { kind: 'failed'; reason: 'timeout' | 'failed' }
   /** The API refused the message itself (422, 413), with its reason. */
   | { kind: 'rejected'; message: string }
 
-/** The state a quota answer leads to: no API or agent, the site's cap, the visitor's own limit, or idle. */
+/**
+ * The state a quota answer leads to: no API or agent, the model's quota, the site's cap, the
+ * visitor's own limit, or idle. The ones that hold for everyone come first.
+ */
 function fromQuota(q: Quota | null): LiveState {
   if (!q || q.live === false) return { kind: 'down' }
+  if (q.blocked === 'model') return { kind: 'model' }
   if (q.blocked === 'site') return { kind: 'global' }
   if (q.blocked === 'visitor' || q.remaining <= 0) return { kind: 'limit' }
   return { kind: 'idle' }
@@ -105,19 +114,23 @@ export function Live() {
     const out = await sendChat(m)
     if (out.kind === 'reply') {
       setQuota(out.data.quota)
-      let closed: 'limit' | 'global' | null = null
+      let closed: Closed | null = null
       if (out.data.quota.remaining <= 0) {
         // The reply's quota does not say which limit closed: /v1/quota does.
         const q = await getQuota()
         if (q) setQuota(q)
-        closed = q?.blocked === 'site' ? 'global' : 'limit'
+        closed = q?.blocked === 'model' ? 'model' : q?.blocked === 'site' ? 'global' : 'limit'
       }
       setState({ kind: 'answer', message: m, data: out.data, closed })
     } else if (out.kind === 'visitor_limit') {
       setQuota((q) => (q ? { ...q, remaining: 0, blocked: 'visitor' } : q))
       setState({ kind: 'limit' })
     } else if (out.kind === 'site_limit') setState({ kind: 'global' })
-    else if (out.kind === 'invalid') setState({ kind: 'rejected', message: out.message })
+    else if (out.kind === 'model_limit') {
+      // The message was given back: the visitor's count is not the point any more, the meter hides.
+      setQuota((q) => (q ? { ...q, blocked: 'model' } : q))
+      setState({ kind: 'model' })
+    } else if (out.kind === 'invalid') setState({ kind: 'rejected', message: out.message })
     else if (out.kind === 'down') {
       // Ask the quota again: it says whether the agent is gone or a limit closed, and what is left.
       const q = await getQuota()
@@ -128,8 +141,8 @@ export function Live() {
   }
 
   // The limit alerts show on their own state and under an answer that used the last message.
-  const closed =
-    state.kind === 'limit' || state.kind === 'global'
+  const closed: Closed | null =
+    state.kind === 'limit' || state.kind === 'global' || state.kind === 'model'
       ? state.kind
       : state.kind === 'answer'
         ? state.closed
@@ -154,8 +167,10 @@ export function Live() {
         <div className="grid min-w-0 gap-4">
           <Card>
             <CardContent className="composer pt-1">
-              {/* With the site's cap used up, the quota's "remaining" is the site's 0, not the visitor's. */}
-              {closed !== 'global' && <QuotaMeter quota={quota} checking={state.kind === 'checking'} />}
+              {/* With a limit for everyone used up, "remaining" is not the visitor's own count. */}
+              {closed !== 'global' && closed !== 'model' && (
+                <QuotaMeter quota={quota} checking={state.kind === 'checking'} />
+              )}
               {closed === 'limit' && (
                 <Alert variant="info" role="status">
                   <Clock aria-hidden="true" />
@@ -176,6 +191,20 @@ export function Live() {
                     <p>
                       The demo runs on a free model plan with a daily limit for the whole site, and today’s is
                       used up. The recorded attacks still work.
+                    </p>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {closed === 'model' && (
+                <Alert variant="info" role="status">
+                  <Clock aria-hidden="true" />
+                  <AlertTitle>Live mode is paused for everyone until midnight Pacific time</AlertTitle>
+                  <AlertDescription>
+                    <p>
+                      {/* Without the reset time, no "tomorrow": in Asia, midnight Pacific is the same day. */}
+                      The free model plan behind the demo used up its requests for today.
+                      {quota ? ` Live mode comes back in ${until(quota.resets_at)}.` : ''} Until then, the
+                      recorded attacks show the same agent, with the trace of every step.
                     </p>
                   </AlertDescription>
                 </Alert>

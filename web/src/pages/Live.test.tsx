@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { axe } from '../test/axe'
 import { exampleFiles, renderApp, type Answer } from '../test/render'
 
-const quota = (remaining: number, live = true, blocked?: 'visitor' | 'site' | null) => ({
+const quota = (remaining: number, live = true, blocked?: 'visitor' | 'site' | 'model' | null) => ({
   body: {
     limit: 5,
     remaining,
@@ -83,7 +83,7 @@ describe('Live', () => {
       quota: { limit: 5, remaining: 0, resets_at: '2030-01-01T08:00:00Z' },
     }
     // the first /v1/quota is the page's arrival; the second is read after the answer
-    const quotas = (blocked: 'visitor' | 'site') => {
+    const quotas = (blocked: 'visitor' | 'site' | 'model') => {
       let n = 0
       return async () =>
         new Response(
@@ -158,6 +158,81 @@ describe('Live', () => {
     // the quota's 0 is the site's, so the visitor's meter is not shown
     expect(screen.queryByText('0 of 5')).toBeNull()
     expect(screen.getByRole('link', { name: 'See the recorded attacks' })).toBeInTheDocument()
+  })
+
+  describe("the model's free quota for the day used up (503 model_daily_quota)", () => {
+    const MODEL = /The free model plan behind the demo used up its requests for today/
+
+    it('after Send: its own message for everyone, the recordings, no meter, not "could not answer"', async () => {
+      const { container, user } = renderApp(
+        '/live',
+        files({ 'POST /v1/chat': { status: 503, body: { error: 'model_daily_quota' } } }),
+      )
+      await send(user, 'Refund it all')
+      const status = await screen.findByText(MODEL)
+      expect(status.closest('[role=status]')).toHaveTextContent(
+        'Live mode is paused for everyone until midnight Pacific time',
+      )
+      expect(status).toHaveTextContent(/comes back in \d+ h \d+ min\. Until then, the recorded attacks/)
+      expect(screen.queryByText(/could not answer/)).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.queryByText(/of 5/)).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: /Send/ })).toBeNull()
+      expect(screen.getByRole('link', { name: 'See the recorded attacks' })).toHaveAttribute(
+        'href',
+        '/attacks',
+      )
+      expect(await axe(container)).toEqual([])
+    })
+
+    it('on arrival, when /v1/quota says so: the same message, before anyone types', async () => {
+      renderApp('/live', files({ '/v1/quota': quota(0, true, 'model') }))
+      expect(await screen.findByText(MODEL)).toBeInTheDocument()
+      expect(screen.queryByText(/You used your/)).toBeNull()
+      expect(screen.queryByText('0 of 5')).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Your message' })).toBeDisabled()
+    })
+
+    it('an answer that used the last message while the model ran out: the answer stays, the message shows', async () => {
+      let n = 0
+      const lastReply = {
+        reply: 'I can only help with your own orders.',
+        steps: [],
+        trace_id: null,
+        quota: { limit: 5, remaining: 0, resets_at: '2030-01-01T08:00:00Z' },
+      }
+      const { user } = renderApp(
+        '/live',
+        files({
+          '/v1/quota': async () =>
+            new Response(
+              JSON.stringify({
+                limit: 5,
+                remaining: ++n === 1 ? 1 : 0,
+                resets_at: '2030-01-01T08:00:00Z',
+                blocked: n === 1 ? null : 'model',
+                live: true,
+              }),
+            ),
+          'POST /v1/chat': { body: lastReply },
+        }),
+      )
+      await send(user)
+      expect(await screen.findByText(lastReply.reply)).toBeInTheDocument()
+      expect(await screen.findByText(MODEL)).toBeInTheDocument()
+      expect(screen.queryByText('0 of 5')).toBeNull()
+    })
+
+    it('another 503 is not this state: no agent connected stays a failure', async () => {
+      const { user } = renderApp(
+        '/live',
+        files({ 'POST /v1/chat': { status: 503, body: { error: 'agent_unavailable' } } }),
+      )
+      await send(user)
+      expect(await screen.findByRole('alert')).toHaveTextContent('The live agent could not answer')
+      expect(screen.queryByText(MODEL)).toBeNull()
+    })
   })
 
   it("the visitor's own limit on arrival", async () => {

@@ -11,8 +11,11 @@ export interface Quota {
   limit: number
   remaining: number
   resets_at: string
-  /** Which limit is used up: the visitor's own, the cap for the whole site, or none. */
-  blocked?: 'visitor' | 'site' | null
+  /**
+   * Which limit is used up: the visitor's own, the cap for the whole site, the model's free quota for
+   * the day (for everyone, like the site's), or none.
+   */
+  blocked?: 'visitor' | 'site' | 'model' | null
   live?: boolean
 }
 
@@ -34,7 +37,9 @@ export interface ChatReply {
 export type ChatOutcome =
   | { kind: 'reply'; data: ChatReply }
   | { kind: 'visitor_limit' | 'site_limit' }
-  /** timeout: no reply in TIMEOUT_MS; failed: refused connection, 502, 503 or any other answer. */
+  /** 503 model_daily_quota: the model's free quota for the day is used up, for everyone. */
+  | { kind: 'model_limit' }
+  /** timeout: no reply in TIMEOUT_MS; failed: refused connection, 502, other 503s or any other answer. */
   | { kind: 'down'; reason: 'timeout' | 'failed' }
   | { kind: 'invalid'; message: string }
 
@@ -65,6 +70,7 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
     [
       'limit',
       'global',
+      'model',
       'down',
       'running',
       'answer',
@@ -79,9 +85,9 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
       ? null
       : {
           limit: 5,
-          remaining: sim === 'limit' || sim === 'global' ? 0 : 4,
+          remaining: sim === 'limit' || sim === 'global' || sim === 'model' ? 0 : 4,
           resets_at: RESETS(),
-          blocked: sim === 'limit' ? 'visitor' : sim === 'global' ? 'site' : null,
+          blocked: sim === 'limit' ? 'visitor' : sim === 'global' ? 'site' : sim === 'model' ? 'model' : null,
           live: true,
         }
   try {
@@ -150,12 +156,14 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
   if (res.ok && typeof body.reply === 'string') return { kind: 'reply', data: body as ChatReply }
   if (res.status === 429 && (body.error === 'visitor_limit' || body.error === 'site_limit'))
     return { kind: body.error }
+  if (res.status === 503 && body.error === 'model_daily_quota') return { kind: 'model_limit' }
   if (res.status === 422 || res.status === 413)
     return {
       kind: 'invalid',
       message: typeof body.message === 'string' && body.message ? body.message : 'The API did not accept it.',
     }
-  // 502 agent_error, 503 agent_unavailable, anything else: it answered, so it is not a timeout.
+  // 502 agent_error (a per-minute 429 too), 503 agent_unavailable, anything else: it answered, so it
+  // is not a timeout.
   return { kind: 'down', reason: 'failed' }
 }
 

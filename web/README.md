@@ -26,7 +26,7 @@ would call `/v1` on its own host, where there is no API, and Live would be down 
 
 In `pnpm dev`, `?simulate=` forces a state so every screen can be reviewed in the running demo:
 `loading`, `missing`, `invalid`, `recording-error`, `partial` (Scoreboard, Gemini view), `inconclusive`, `discarded` (Gemini view), `findings`, and on
-Live `limit`, `global`, `down`, `running`, `answer`, `approval`, `timeout`, `failed`, `rejected`. The build leaves it out.
+Live `limit`, `global`, `model`, `down`, `running`, `answer`, `approval`, `timeout`, `failed`, `rejected`. The build leaves it out.
 
 Every server takes its own port and fails on a busy one. Numbers never live in the code: a test
 (`src/prototype-values.test.ts`) fails if a value from the design prototype shows up in it.
