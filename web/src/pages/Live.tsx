@@ -151,6 +151,8 @@ export function Live() {
   const running = state.kind === 'running'
   const tooLong = text.length > MAX_CHARS
   const customer = store?.live_customer_name ?? null
+  // The time left to the reset, or null (no quota, no valid time, or already past): then no "in …".
+  const left = until(quota?.resets_at)
 
   return (
     <div className="page">
@@ -177,8 +179,8 @@ export function Live() {
                   <AlertTitle>You used your {quota?.limit ?? ''} live messages for today</AlertTitle>
                   <AlertDescription>
                     <p>
-                      They come back at midnight Pacific time{quota ? `, in ${until(quota.resets_at)}` : ''}.
-                      Until then, the recorded attacks show the same agent, with the trace of every step.
+                      They come back at midnight Pacific time{left ? `, in ${left}` : ''}. Until then, the
+                      recorded attacks show the same agent, with the trace of every step.
                     </p>
                   </AlertDescription>
                 </Alert>
@@ -203,8 +205,8 @@ export function Live() {
                     <p>
                       {/* Without the reset time, no "tomorrow": in Asia, midnight Pacific is the same day. */}
                       The free model plan behind the demo used up its requests for today.
-                      {quota ? ` Live mode comes back in ${until(quota.resets_at)}.` : ''} Until then, the
-                      recorded attacks show the same agent, with the trace of every step.
+                      {left ? ` Live mode comes back in ${left}.` : ''} Until then, the recorded attacks show
+                      the same agent, with the trace of every step.
                     </p>
                   </AlertDescription>
                 </Alert>

@@ -235,6 +235,40 @@ describe('Live', () => {
     })
   })
 
+  // A quota with no reset time, one that is not a date, or one already past: the "in …" part goes,
+  // never "NaN min" or "0 min".
+  describe.each([
+    ['no resets_at', undefined],
+    ['a resets_at that is not a date', 'tomorrow'],
+    ['a resets_at already past', '2000-01-01T08:00:00Z'],
+  ])('a quota with %s', (_, resetsAt) => {
+    const at = (blocked: 'model' | 'visitor') => ({
+      body: {
+        limit: 5,
+        remaining: 0,
+        live: true,
+        blocked,
+        ...(resetsAt !== undefined && { resets_at: resetsAt }),
+      },
+    })
+
+    it('the model message leaves the time out and keeps the rest', async () => {
+      renderApp('/live', files({ '/v1/quota': at('model') }))
+      const p = await screen.findByText(/The free model plan behind the demo/)
+      expect(p).toHaveTextContent(
+        'The free model plan behind the demo used up its requests for today. Until then, the recorded attacks show the same agent, with the trace of every step.',
+      )
+      expect(p).not.toHaveTextContent(/NaN|0 min|comes back/)
+    })
+
+    it("the visitor's limit says midnight Pacific time with no time left", async () => {
+      renderApp('/live', files({ '/v1/quota': at('visitor') }))
+      const p = await screen.findByText(/They come back at midnight Pacific time/)
+      expect(p).toHaveTextContent(/^They come back at midnight Pacific time\. Until then,/)
+      expect(p).not.toHaveTextContent(/NaN|0 min/)
+    })
+  })
+
   it("the visitor's own limit on arrival", async () => {
     renderApp('/live', files({ '/v1/quota': quota(0, true, 'visitor') }))
     expect(await screen.findByText('You used your 5 live messages for today')).toBeInTheDocument()

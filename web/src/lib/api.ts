@@ -167,9 +167,15 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
   return { kind: 'down', reason: 'failed' }
 }
 
-/** "6 h 12 min" until the given time. */
-export function until(iso: string, now = Date.now()): string {
-  const min = Math.max(0, Math.round((new Date(iso).getTime() - now) / 60_000))
+/**
+ * "6 h 12 min" until the given time, or null when there is nothing true to say: no time, one that is
+ * not a date, or one already past. The page then leaves the "in …" part out, never "NaN min" or
+ * "0 min". Under a minute left reads "1 min".
+ */
+export function until(iso: string | null | undefined, now = Date.now()): string | null {
+  const ms = iso ? new Date(iso).getTime() - now : NaN
+  if (!Number.isFinite(ms) || ms <= 0) return null
+  const min = Math.ceil(ms / 60_000)
   const h = Math.floor(min / 60)
   return h ? `${h} h ${min % 60} min` : `${min} min`
 }
