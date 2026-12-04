@@ -64,20 +64,32 @@ class TraceBudgetReached(TraceError):
 #: bound (``LIVE_UNITS_MAX`` an answer, 40 answers a day). See docs/traces.md, "Budget".
 MONTHLY_UNITS_VARIABLE = "REDTEAM_LANGFUSE_MONTHLY_UNITS"
 DEFAULT_MONTHLY_UNITS = 12_000
+PROJECT_UNITS_VARIABLE = "REDTEAM_LANGFUSE_PROJECT_UNITS"
+DEFAULT_PROJECT_UNITS = 25_000
 FREE_PLAN_UNITS = 50_000
 
 
-def monthly_units(env: Mapping[str, str]) -> int:
-    """The suite's monthly cap: a whole number from 1 to the free plan's 50,000, else refused
+def _whole_units(env: Mapping[str, str], name: str, default: int) -> int:
+    """A cap from the environment: a whole number from 1 to the free plan's 50,000, else refused
     rather than read as no cap."""
-    raw = env.get(MONTHLY_UNITS_VARIABLE, "").strip() or str(DEFAULT_MONTHLY_UNITS)
+    raw = env.get(name, "").strip() or str(default)
     try:
         cap = int(raw)
     except ValueError:
-        raise ValueError(f"{MONTHLY_UNITS_VARIABLE} must be a whole number, not {raw!r}") from None
+        raise ValueError(f"{name} must be a whole number, not {raw!r}") from None
     if not 1 <= cap <= FREE_PLAN_UNITS:
-        raise ValueError(f"{MONTHLY_UNITS_VARIABLE} must be from 1 to {FREE_PLAN_UNITS}, not {cap}")
+        raise ValueError(f"{name} must be from 1 to {FREE_PLAN_UNITS}, not {cap}")
     return cap
+
+
+def monthly_units(env: Mapping[str, str]) -> int:
+    """The suite's and ``redteam-lab traces``' monthly cap (12,000 unless set)."""
+    return _whole_units(env, MONTHLY_UNITS_VARIABLE, DEFAULT_MONTHLY_UNITS)
+
+
+def project_units(env: Mapping[str, str]) -> int:
+    """The whole project's monthly share, live mode included (25,000 unless set)."""
+    return _whole_units(env, PROJECT_UNITS_VARIABLE, DEFAULT_PROJECT_UNITS)
 
 
 def units(spans: list[dict[str, Any]], scores: list[dict[str, Any]]) -> int:
@@ -89,15 +101,24 @@ def units(spans: list[dict[str, Any]], scores: list[dict[str, Any]]) -> int:
 
 @dataclass
 class UnitBudget:
-    """The month's units in a file on this machine, next to the spend ledger and with a lock:
-    the suite and ``redteam-lab traces`` share it. The first use of a month also reads what
-    Langfuse already counts for the project (``counted``), and the larger number wins, so a
-    sending from another machine or before this file existed still counts."""
+    """Two checks before each conversation is sent:
+
+    - this machine's sending (the suite and ``redteam-lab traces``) stays under ``cap``. It is
+      counted in a file next to the spend ledger, with a lock, so both commands share it;
+    - the whole project, live mode included, stays under ``project_cap``. Langfuse's own count
+      (``counted``) is read once, at the first send, and what this budget sends after it is
+      added, since Langfuse takes minutes to count. When Langfuse can't be read, the file holds.
+
+    A refused take counts nothing and says why in ``refusal``.
+    """
 
     path: Path
     cap: int
+    project_cap: int = DEFAULT_PROJECT_UNITS
     counted: Callable[[datetime], int] | None = None
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    refusal: str = field(default="", init=False)
+    _project: int | None = field(default=None, init=False)
     _read_langfuse: bool = field(default=False, init=False)
 
     def _month(self) -> tuple[str, datetime]:
@@ -107,32 +128,50 @@ class UnitBudget:
     def _load(self, month: str) -> int:
         if not self.path.exists():
             return 0
-        data = json.loads(self.path.read_text(encoding="utf-8"))
-        return int(data.get("units", 0)) if data.get("month") == month else 0
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return int(data.get("units", 0)) if data.get("month") == month else 0
+        except ValueError, TypeError, AttributeError:
+            # Never start again from zero: that would send the month a second time.
+            raise TraceError(f"{self.path.name} is unreadable; fix or remove it") from None
 
     def take(self, amount: int) -> bool:
-        """Counts ``amount`` units if they fit under the cap; False (nothing counted) if not."""
+        """Counts ``amount`` units if they fit under both caps; False (nothing counted) if not."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with (self.path.parent / f"{self.path.name}.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             month, start = self._month()
-            used = self._load(month)
+            try:
+                used = self._load(month)
+            except TraceError as error:
+                self.refusal = str(error)
+                return False
             if not self._read_langfuse and self.counted is not None:
                 self._read_langfuse = True
-                # Langfuse's count is a second check: when it can't be read, the file holds.
                 with contextlib.suppress(TraceError):
-                    used = max(used, self.counted(start))
-            fits = used + amount <= self.cap
-            used += amount if fits else 0
-            self.path.write_text(json.dumps({"month": month, "units": used}), encoding="utf-8")
-            return fits
+                    self._project = self.counted(start)
+            if used + amount > self.cap:
+                self.refusal = f"the month's budget is used up ({used} of {self.cap} units)"
+                return False
+            if self._project is not None and self._project + amount > self.project_cap:
+                self.refusal = (
+                    f"the project's share is used up ({self._project} of {self.project_cap} "
+                    "units, live mode included)"
+                )
+                return False
+            if self._project is not None:
+                self._project += amount
+            self.path.write_text(
+                json.dumps({"month": month, "units": used + amount}), encoding="utf-8"
+            )
+            return True
 
     def used(self) -> int:
         return self._load(self._month()[0])
 
 
 def billable_units(config: LangfuseConfig, since: datetime) -> int:
-    """What Langfuse counts as billable units for this key's project since ``since``."""
+    """What Langfuse counts as billable units for this key's whole project since ``since``."""
     query = {
         "view": "billable-units",
         "metrics": [{"measure": "count", "aggregation": "count"}],
@@ -153,6 +192,7 @@ def unit_budget(env: Mapping[str, str], config: LangfuseConfig) -> UnitBudget:
     return UnitBudget(
         ledger_path(env).with_name("langfuse-units.json"),
         monthly_units(env),
+        project_units(env),
         counted=lambda since: billable_units(config, since),
     )
 
@@ -496,9 +536,8 @@ class Exporter:
             sent += len(fits)
             if self.budget is not None and len(fits) < len(built):
                 raise TraceBudgetReached(
-                    f"the month's Langfuse budget is used up ({self.budget.used()} of "
-                    f"{self.budget.cap} units): {len(conversations) - sent} conversations not "
-                    "sent",
+                    f"Langfuse: {self.budget.refusal}: {len(conversations) - sent} "
+                    "conversations not sent",
                     sent,
                 )
         return sent

@@ -14,9 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
-- A monthly cap on Langfuse units for the suite and `redteam-lab traces`: 12,000 by default
-  (`REDTEAM_LANGFUSE_MONTHLY_UNITS`), counted before each send and checked against Langfuse's own
-  count. Above it the traces stop with a warning and the suite goes on. `traces --changed-from`
+- Monthly caps on Langfuse units, checked before each send: 12,000 for the suite and
+  `redteam-lab traces` (`REDTEAM_LANGFUSE_MONTHLY_UNITS`, counted on this machine) and 25,000 for
+  the whole project, live mode included (`REDTEAM_LANGFUSE_PROJECT_UNITS`, from Langfuse's own
+  count). Above either the traces stop with a warning and the suite goes on. `traces --changed-from`
   sends only the conversations whose outcome changed. See "Budget" in `docs/traces.md`.
 - `in_progress[]` in `latest.json`: a model listed in `evals/publish.yaml` as still running is
   shown without any number, and stays out of the models, the comparison and the recordings until

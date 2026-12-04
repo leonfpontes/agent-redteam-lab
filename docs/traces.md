@@ -82,14 +82,22 @@ and score is one unit. Two projects share it:
   most**, because the agent makes at most 6 model calls. With `LIVE_SITE_DAILY=40` in
   `deploy/cloudrun.env`, a month is at most 40 × 31 × 8 = 9,920. A test holds that bound.
 
-**The cap.** The suite and `redteam-lab traces` count the units of each conversation before
-sending it, in `langfuse-units.json`, next to the spend ledger (`.local/state/agent-redteam-lab`
-in the home folder). The first send of a month also reads what Langfuse already counted for the
-project (the `billable-units` view of `/api/public/v2/metrics`) and keeps the larger number. The cap is 12,000 a month; set
-`REDTEAM_LANGFUSE_MONTHLY_UNITS` (a whole number from 1 to 50,000) to change it. When a
-conversation doesn't fit, the suite logs it once and goes on without traces, and
-`redteam-lab traces` sends what fits, says what's held and exits with 3. The live demo doesn't
-use this cap: its bound is the daily limit above.
+**The caps.** Before each conversation is sent, two checks:
+
+- the suite and `redteam-lab traces` stay under 12,000 units a month. They count what they send
+  in `langfuse-units.json`, next to the spend ledger (`.local/state/agent-redteam-lab` in the
+  home folder). Set `REDTEAM_LANGFUSE_MONTHLY_UNITS` to change it;
+- the whole project, live mode included, stays under its 25,000. Langfuse's own count for the
+  project (the `billable-units` view of `/api/public/v2/metrics`) is read at the first send, and
+  what goes after it is added, since Langfuse takes minutes to count. Set
+  `REDTEAM_LANGFUSE_PROJECT_UNITS` to change it. When Langfuse can't be read, the first check
+  holds.
+
+Both take a whole number from 1 to 50,000. When a conversation doesn't fit, the suite logs it once
+and goes on without traces, and `redteam-lab traces` sends what fits, says what's held and exits
+with 3. An unreadable `langfuse-units.json` stops the traces the same way and is left as it is:
+starting again from zero would count the month twice. The live demo doesn't check these caps: its
+bound is the daily limit above.
 
 **Sending again.** After a change to the agent, send only the conversations whose outcome changed
 (status, verdict, reply or a step's tool, status, guardrail or label), comparing with a copy of

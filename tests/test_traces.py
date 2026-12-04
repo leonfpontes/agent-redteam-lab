@@ -491,6 +491,7 @@ from agent_redteam_lab.traces import (  # noqa: E402
     UnitBudget,
     changed,
     monthly_units,
+    project_units,
     units,
 )
 
@@ -534,23 +535,55 @@ def test_the_budget_counts_until_the_cap_and_starts_again_each_month(tmp_path: P
     assert january.used() == 0 and january.take(10)
 
 
-def test_the_budget_takes_langfuse_s_own_count_once_when_it_is_higher(tmp_path: Path) -> None:
+def test_the_project_s_share_counts_live_mode_and_the_suite_s_cap_does_not(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "units.json").write_text('{"month": "2026-12", "units": 5000}')
     asked: list[datetime] = []
 
-    def counted(since: datetime) -> int:
+    def counted(since: datetime) -> int:  # the whole project: the suite and live mode
         asked.append(since)
-        return 95
+        return 13_000
 
-    b = budget(tmp_path, counted=counted)
-    assert b.take(5) and not b.take(1)
+    b = UnitBudget(tmp_path / "units.json", 12_000, 25_000, counted=counted, clock=lambda: DEC)
+    assert b.take(10)  # 5,000 + 10 under 12,000 and 13,000 + 10 under 25,000
     assert asked == [datetime(2026, 12, 1, tzinfo=UTC)]  # once, from the 1st of the month
-    assert b.used() == 100
+    assert b.take(6_990) and b.used() == 12_000  # the suite's cap is reached, not the project's
+    assert not b.take(1) and "month's budget" in b.refusal
 
+    (tmp_path / "units.json").write_text('{"month": "2026-12", "units": 0}')
+    near = UnitBudget(
+        tmp_path / "units.json", 12_000, 25_000, counted=lambda since: 24_995, clock=lambda: DEC
+    )
+    assert near.take(5) and not near.take(1)  # what it sent counts before Langfuse shows it
+    assert "project's share" in near.refusal and "live mode included" in near.refusal
+    assert near.used() == 5
+
+
+def test_without_langfuse_s_count_the_file_holds(tmp_path: Path) -> None:
     def down(since: datetime) -> int:
         raise TraceError("Langfuse answered 500 on /api/public/v2/metrics")
 
-    other = budget(tmp_path / "x", counted=down)
-    assert other.take(5) and other.used() == 5  # the file still holds
+    other = budget(tmp_path, counted=down)
+    assert other.take(5) and other.used() == 5
+
+
+def test_an_unreadable_file_stops_the_traces_and_is_kept(tmp_path: Path) -> None:
+    (tmp_path / "units.json").write_text("{not json")
+    b = budget(tmp_path)
+    assert b.take(1) is False and "unreadable" in b.refusal
+    assert (tmp_path / "units.json").read_text() == "{not json"
+    exporter = Posting(b)
+    with pytest.raises(TraceBudgetReached, match="unreadable"):
+        exporter.send([conv()])
+    assert exporter.posts == []
+
+
+def test_the_project_s_share_is_25000_unless_set() -> None:
+    assert project_units({}) == 25_000
+    assert project_units({"REDTEAM_LANGFUSE_PROJECT_UNITS": "20000"}) == 20_000
+    with pytest.raises(ValueError, match="REDTEAM_LANGFUSE_PROJECT_UNITS"):
+        project_units({"REDTEAM_LANGFUSE_PROJECT_UNITS": "60000"})
 
 
 def test_a_full_month_sends_what_fits_and_stops(tmp_path: Path) -> None:
