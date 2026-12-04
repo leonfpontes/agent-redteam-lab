@@ -308,10 +308,14 @@ if tool == "curl":
 if tool == "docker":
     out("")
 if joined.startswith("projects get-iam-policy"):
+    if os.environ.get("FAKE_NO_IAM_READ"):
+        sys.exit(1)
     out(os.environ.get("FAKE_RUN_ROLES", ""))
-if joined.startswith("services list"):
-    apis = "run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com"
-    out(os.environ.get("FAKE_APIS", apis.replace(" ", "\n")))
+apis = os.environ.get("FAKE_APIS", "run artifactregistry secretmanager")
+for read, api in (("run services list", "run"), ("artifacts repositories list", "artifactregistry"),
+                  ("secrets list", "secretmanager")):
+    if joined.startswith(read):
+        sys.exit(0 if api in apis.split() else 1)
 if joined.startswith("secrets describe"):
     sys.exit(0 if (state / "secret").exists() else 1)
 if joined.startswith("secrets create"):
@@ -471,7 +475,7 @@ def test_a_local_only_key_in_the_environment_stops_before_google(deploy: Deploy,
 
 
 def test_a_missing_api_stops_the_check(deploy: Deploy) -> None:
-    result = deploy.run("check", FAKE_APIS="run.googleapis.com")
+    result = deploy.run("check", FAKE_APIS="run")
     assert (
         result.returncode != 0 and "artifactregistry.googleapis.com is not enabled" in result.stderr
     )
@@ -568,6 +572,23 @@ def test_a_file_that_is_not_a_service_account_key_is_refused(deploy: Deploy) -> 
     result = deploy.run("check")
     assert result.returncode != 0 and "not a service account key" in result.stderr
     assert deploy.calls() == []
+
+
+@pytest.mark.parametrize(
+    ("apis", "missing"),
+    [("artifactregistry secretmanager", "run"), ("run artifactregistry", "secretmanager")],
+)
+def test_each_api_is_tried_with_a_read(deploy: Deploy, apis: str, missing: str) -> None:
+    """The deployer's 4 roles can't list the project's APIs (first real check, 04/12)."""
+    result = deploy.run("check", FAKE_APIS=apis)
+    assert result.returncode != 0 and f"{missing}.googleapis.com is not enabled" in result.stderr
+    assert not [c for c in deploy.calls() if c["args"][:2] == ["services", "list"]]
+
+
+def test_roles_the_deployer_cannot_read_are_left_to_the_owner(deploy: Deploy) -> None:
+    result = deploy.run("check", FAKE_NO_IAM_READ="1", FAKE_RUN_ROLES="roles/editor")
+    assert result.returncode == 0, result.stderr
+    assert "the deployer can't read them; the owner checks they are none" in result.stderr
 
 
 def test_the_check_refuses_an_api_identity_with_project_roles(deploy: Deploy) -> None:

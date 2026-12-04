@@ -27,7 +27,8 @@ The account owner creates, in this order:
 1. A billing account and a **US$ 1 budget alert** on all projects, with every savings option
    unticked (with the trial credits ticked, the alert never fires). The alert only warns; the
    limits above are what keep the spend at zero.
-2. A project, with the Cloud Run, Artifact Registry and Secret Manager APIs on.
+2. A project, with the Cloud Run, Artifact Registry, Secret Manager, Cloud Resource Manager and
+   IAM APIs on.
 3. Two service accounts:
    - `redteam-api-run`, with no role. It is the API's identity.
    - `redteam-deployer`, with Cloud Run Admin, Artifact Registry Administrator, Secret Manager

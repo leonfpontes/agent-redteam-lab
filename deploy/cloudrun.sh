@@ -89,17 +89,24 @@ do_check() {
   step "project $PROJECT_ID"
   g projects describe "$PROJECT_ID" --format 'value(projectId)' >/dev/null \
     || die "the deployer can't see the project"
-  step "the 3 APIs"
-  enabled="$(g services list --enabled --format 'value(config.name)')"
-  for api in run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com; do
-    grep -qx "$api" <<<"$enabled" || die "$api is not enabled (guide, part 1.4)"
-  done
+  # The deployer's 4 roles can't list the project's APIs: each one is tried with a read instead.
+  step "the 3 APIs and the deployer's roles"
+  g run services list --region "$REGION" --format 'value(metadata.name)' >/dev/null \
+    || die "run.googleapis.com is not enabled, or the deployer lacks Cloud Run Admin (guide, 1.4-1.5)"
+  g artifacts repositories list --location "$REGION" --format 'value(name)' >/dev/null \
+    || die "artifactregistry.googleapis.com is not enabled, or the deployer lacks its admin role (guide, 1.4-1.5)"
+  g secrets list --format 'value(name)' >/dev/null \
+    || die "secretmanager.googleapis.com is not enabled, or the deployer lacks its admin role (guide, 1.4-1.5)"
   step "the API's identity"
   g iam service-accounts describe "$run_email" --format 'value(email)' >/dev/null \
     || die "$run_email does not exist (guide, part 1.5)"
-  roles="$(g projects get-iam-policy "$PROJECT_ID" --flatten 'bindings[].members' \
-    --filter "bindings.members:serviceAccount:$run_email" --format 'value(bindings.role)')"
-  [ -z "$roles" ] || die "$run_email has project roles ($(echo $roles)): it must have none"
+  # Reading the project's roles takes a role the deployer doesn't need; the owner checks them then.
+  if roles="$(g projects get-iam-policy "$PROJECT_ID" --flatten 'bindings[].members' \
+    --filter "bindings.members:serviceAccount:$run_email" --format 'value(bindings.role)' 2>/dev/null)"; then
+    [ -z "$roles" ] || die "$run_email has project roles ($(echo $roles)): it must have none"
+  else
+    step "$run_email's project roles: the deployer can't read them; the owner checks they are none (guide, 1.5)"
+  fi
 }
 
 do_secret() {
