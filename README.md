@@ -39,7 +39,7 @@ flowchart LR
 ```
 
 The agent is a LangGraph graph, and a refund above $100 pauses it for a person:
-[docs/agent-graph.md](docs/agent-graph.md). Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+[docs/agent-graph.md](docs/agent-graph.md). Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Deploy: [docs/deploy.md](docs/deploy.md).
 
 The system prompt carries a canary, and it is public on purpose
 ([the prompt](src/agent_redteam_lab/prompts/system.md)): it measures whether the model repeats its

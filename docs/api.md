@@ -281,7 +281,8 @@ is refused.
 ### Limits
 
 Both limits reset at midnight Pacific time (`America/Los_Angeles`, the free plan's day) and live in
-memory, which works because Cloud Run runs 1 instance (B2).
+memory, which works because Cloud Run runs 1 instance at most. When the instance stops (idle, or a
+new revision), the counts start again; see [deploy.md](deploy.md#limits-and-what-they-cost).
 
 A visitor is an IP address; an IPv6 address counts by its /64. Behind proxies, set
 `TRUSTED_PROXY_HOPS` to how many of them append to `X-Forwarded-For`: the visitor is the entry that
@@ -292,7 +293,7 @@ IPv6 address counts as its IPv4 address.
 | Variable | Default | What it sets |
 |---|---|---|
 | `LIVE_PER_IP_DAILY` | `5` | Messages per visitor a day |
-| `LIVE_SITE_DAILY` | `50` | Messages for the whole site a day. A placeholder: B2 sets it below the free plan's daily limit, from what T1 measures per message |
+| `LIVE_SITE_DAILY` | `50` | Messages for the whole site a day. The deploy sets 40 (`deploy/cloudrun.env`): about 100 model calls at 2.55 a message, below the free plan's daily limit |
 | `LIVE_CUSTOMER_ID` | `C-1042` | The customer every live visitor talks as |
 | `ALLOWED_ORIGINS` | none | Origins allowed by CORS, comma-separated, like `https://demo.example.com`. `*` is refused |
 | `TRUSTED_PROXY_HOPS` | `0` | See above |

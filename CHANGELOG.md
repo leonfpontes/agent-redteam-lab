@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- The Cloud Run deploy (`deploy/cloudrun.sh`, runbook in `docs/deploy.md`): 1 instance at most for
+  the service and each revision, none while idle, the Gemini key only from Secret Manager, the API
+  as its own service account, the image by digest from committed code, and a check of the deployed
+  service against the settings. `smoke` proves the daily limit counts by the caller's address.
+  Tested without an account against a fake `gcloud`.
 - `GET /v1/quota` says which limit is used up (`blocked`: `visitor`, `site` or null), so live
   mode can tell a visitor whose own messages are left that the site's cap ran out.
 - The ticket webhook, `POST /webhooks/ticket`: HMAC-SHA256 over `{timestamp}.{body}` with

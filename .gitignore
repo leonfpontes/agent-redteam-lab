@@ -21,3 +21,5 @@ CLAUDE.local.md
 evals/*.lock
 # Model responses already paid for (redteam-lab ask, smoke and the suite replay them for free).
 .cache/
+# Deploy settings that stay on your machine: the project id, the budget confirmation.
+deploy/cloudrun.local.env
