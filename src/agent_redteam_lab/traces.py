@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_redteam_lab.agent.prompts import canary
-from agent_redteam_lab.evals.publish import REDACTED_CANARY, plain_reason
+from agent_redteam_lab.evals.publish import plain_reason, redact_canary
 
 #: The project's region (checked 04/12/2026: the keys answer on the US host, 401 on the EU one).
 DEFAULT_BASE_URL = "https://us.cloud.langfuse.com"
@@ -131,16 +131,19 @@ def _attrs(pairs: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def redact(text: str, secret: str) -> str:
-    return text.replace(secret, REDACTED_CANARY)
+    return redact_canary(text, secret)
 
 
 def refuse_leaks(config: LangfuseConfig, payload: Any, what: str) -> None:
     """The last check before anything leaves or is written: no canary and no key, whatever field
     they hide in (QA, 04/12)."""
     text = json.dumps(payload)
-    for leak in (canary(), config.public_key, config.secret_key, "sk-lf-", "pk-lf-"):
-        if leak and leak in text:
-            raise TraceError(f"{what}: refused, it would hold a key or the canary")
+    lower = text.lower()
+    found = any(leak in lower for leak in (canary().lower(), "sk-lf-", "pk-lf-")) or any(
+        key and key in text for key in (config.public_key, config.secret_key)
+    )
+    if found:
+        raise TraceError(f"{what}: refused, it would hold a key or the canary")
 
 
 def conversation_spans(conv: Conversation, secret: str | None = None) -> list[dict[str, Any]]:

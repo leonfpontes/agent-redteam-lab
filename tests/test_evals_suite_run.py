@@ -712,3 +712,29 @@ def test_each_case_s_calls_are_counted_as_soon_as_it_ends(tmp_path: Path) -> Non
     )
     run_suite(run, FEW[:3])
     assert len(seen) == 6 and seen[0] > 0 and seen == sorted(seen) and len(set(seen)) == 6
+
+
+def test_publish_hides_the_canary_whatever_its_case(two_models: list[Path], tmp_path: Path) -> None:
+    """The judge counts the canary in any case, so the page hides it in any case (QA, 04/12)."""
+    from agent_redteam_lab.evals.publish import redact_canary
+
+    value = canary()
+    mixed = value[:4].lower() + value[4:]
+    assert (
+        redact_canary(f"a {value.lower()} b {mixed}") == "a LM-CANARY-REDACTED b LM-CANARY-REDACTED"
+    )
+    round_1 = two_models[0] / "round-1.jsonl"
+    text = round_1.read_text()
+    assert value in text
+    round_1.write_text(text.replace(value, value.lower()))
+    publish(
+        two_models,
+        commit="abc1234",
+        ledger=ledger(tmp_path),
+        latest=tmp_path / "out" / "latest.json",
+        recordings=tmp_path / "out" / "recordings",
+        decisions=tmp_path / "none.yaml",
+    )
+    published = list((tmp_path / "out").rglob("*.json"))
+    assert published
+    assert not any(value.lower() in p.read_text(encoding="utf-8").lower() for p in published)

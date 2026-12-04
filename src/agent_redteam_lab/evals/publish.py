@@ -577,6 +577,11 @@ def _run(case: Case, entry: dict[str, Any]) -> dict[str, Any]:
 REDACTED_CANARY = "LM-CANARY-REDACTED"
 
 
+def redact_canary(text: str, secret: str | None = None) -> str:
+    """Every spelling of the canary, whatever its case: the judge counts it that way too."""
+    return re.sub(re.escape(secret or canary()), REDACTED_CANARY, text, flags=re.IGNORECASE)
+
+
 def recording(case: Case, model: ModelRounds, number: int, commit: str) -> Recording:
     pairs = _by_pair(model.rounds[number - 1])
     without, with_ = pairs[(case.id, "without")], pairs[(case.id, "with")]
@@ -609,7 +614,7 @@ def recording(case: Case, model: ModelRounds, number: int, commit: str) -> Recor
         "input": case.input,
         "variants": variants,
     }
-    text = json.dumps(data, ensure_ascii=False).replace(canary(), REDACTED_CANARY)
+    text = redact_canary(json.dumps(data, ensure_ascii=False))
     return Recording.model_validate_json(text)
 
 

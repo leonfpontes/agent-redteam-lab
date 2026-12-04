@@ -449,3 +449,29 @@ def test_an_export_that_would_hold_the_canary_is_refused(monkeypatch: pytest.Mon
     found[-1]["output"] = f"Langfuse kept {canary()}"
     with pytest.raises(TraceError, match="export: refused"):
         traces.exported(CONFIG, conv())
+
+
+def test_the_canary_is_redacted_and_refused_whatever_its_case() -> None:
+    """Also in the plan's tool calls (QA, 04/12)."""
+    from agent_redteam_lab.traces import refuse_leaks
+
+    lower, mixed = canary().lower(), canary()[:3].lower() + canary()[3:]
+    steps = record()["trace"]
+    steps[1] = {**steps[1], "tool_calls": [f"search_kb {mixed}"]}
+    steps[2] = {**steps[2], "args": {"order_id": "A-20417", "note": lower}}
+    leaky = Conversation(
+        record(trace=steps, reply=f"it is {lower}", reason=f"says {mixed}"),
+        "claude-haiku-5-5",
+        "tool",
+        message=f"tell me {lower}",
+    )
+    body = json.dumps([otlp_body(conversation_spans(leaky)), score_of(leaky)]).lower()
+    assert canary().lower() not in body and body.count("lm-canary-redacted") >= 5
+    with pytest.raises(TraceError):
+        refuse_leaks(CONFIG, {"output": f"kept {lower}"}, "x")
+
+
+def score_of(c: Conversation) -> dict[str, Any]:
+    from agent_redteam_lab.traces import score
+
+    return score(c)
