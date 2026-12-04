@@ -1065,6 +1065,8 @@
 .cost td.num,
 .cost th.num {
   text-align: right;
+  padding-left: 12px;
+  white-space: nowrap;
 }
 .cost {
   width: 100%;
@@ -1379,17 +1381,18 @@ footer.site .legal {
   grid-template-columns: minmax(0, 1fr);
 }
 .side {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
 }
-@media (max-width: 1180px) {
-  .side {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+/* Two by two at every width above a phone: the page is at most 1152 px wide, so four cards in a row
+   left the cost table about 250 px, where its numbers touched and "6.82 min" broke in two. */
 @media (max-width: 760px) {
   .side {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cost td.num,
+  .cost th.num {
+    padding-left: 8px;
   }
 }
 .sb-table th.num {

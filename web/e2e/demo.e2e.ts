@@ -53,6 +53,41 @@ test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', as
   }
 })
 
+test('the cost table: one line per cell, columns apart and no sideways scroll, from 1024 to 1920 and on a phone', async ({
+  page,
+}, info) => {
+  // At 1280 px its numbers once touched ("291400,076") and "6.82 min" broke in two.
+  const phone = info.project.name === 'phone'
+  const widths = phone ? [360, 375, 412] : [1024, 1280, 1366, 1440, 1536, 1920]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/scoreboard')
+    await page.locator('table.cost').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const cells = await linesOf(page, 'table.cost td, table.cost thead th')
+    expect(
+      cells.filter((c) => c.lines > 1),
+      `${width}px`,
+    ).toEqual([])
+    const m = await page.evaluate(() => {
+      const tab = document.querySelector('table.cost')!
+      let gap = Infinity
+      for (const row of tab.querySelectorAll('tr')) {
+        const boxes = [...row.children].map((c) => {
+          const r = document.createRange()
+          r.selectNodeContents(c)
+          return r.getBoundingClientRect()
+        })
+        for (let i = 1; i < boxes.length; i++) gap = Math.min(gap, boxes[i]!.left - boxes[i - 1]!.right)
+      }
+      const wrap = tab.parentElement!
+      return { gap, scroll: wrap.scrollWidth, width: wrap.clientWidth }
+    })
+    expect(m.gap, `${width}px: space between columns`).toBeGreaterThanOrEqual(phone ? 8 : 12)
+    expect(m.scroll, `${width}px: the table scrolls sideways`).toBeLessThanOrEqual(m.width)
+  }
+})
+
 test('no page scrolls sideways', async ({ page }) => {
   // Live with the API answering, so the starters show (the longest texts on the page).
   await page.route('**/v1/quota', (r) =>
