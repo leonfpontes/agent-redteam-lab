@@ -7,7 +7,9 @@ import { exampleFiles, renderApp } from '../test/render'
 describe('the shell', () => {
   it('marks every number as an example while the files are examples', async () => {
     renderApp('/attacks')
-    expect(await screen.findByRole('note')).toHaveTextContent('Example data until uv run redteam runs.')
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      'Example data until the suite runs (uv run redteam-lab suite).',
+    )
   })
 
   it('drops the band once the suite has written real files', async () => {

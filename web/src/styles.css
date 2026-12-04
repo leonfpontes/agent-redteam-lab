@@ -206,6 +206,10 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* A model id or version in a sentence never breaks at its hyphens ("claude-" / "haiku-5-5"). */
+.mono.id {
+  white-space: nowrap;
+}
 .dim {
   color: var(--muted-foreground);
 }

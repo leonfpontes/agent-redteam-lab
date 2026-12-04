@@ -404,7 +404,7 @@ function FileProblem({
         <h2>No recorded attacks yet</h2>
         <p>
           <code>{state.file}</code> is not there yet. The suite writes it when it records the conversations:{' '}
-          <code>uv run redteam</code>.
+          <code>uv run redteam-lab suite</code>, then <code>uv run redteam-lab publish</code>.
         </p>
       </div>
     )

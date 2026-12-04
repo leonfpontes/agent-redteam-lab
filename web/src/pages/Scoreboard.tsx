@@ -25,6 +25,7 @@ import { categoryInfo, CATEGORY_ORDER } from '../data/categories'
 import {
   DISCARD_ABOVE,
   type CategoryResult,
+  type Discarded,
   type ModelResult,
   type Results,
   type Stat,
@@ -88,7 +89,7 @@ function Body({ state, onRetry }: { state: FileState<Results>; onRetry: () => vo
           <AlertDescription>
             <p>
               <code>{state.file}</code> {state.problem}, so no number is shown. The recorded attacks still
-              work. Run <code>uv run redteam --report</code> to write the file again.
+              work. Run <code>uv run redteam-lab publish</code> to write the file again.
             </p>
           </AlertDescription>
         </Alert>
@@ -364,8 +365,7 @@ function Board({ res }: { res: Results }) {
               {pct(d.inconclusive_share)} of its verdicts were inconclusive; above {pct(DISCARD_ABOVE)} a
               round is not trusted. {d.reason}
               {rerun ? ' It is being run again.' : ''} The numbers below are from the rounds that count
-              {rerun ? `: ${fromRounds}` : ''}. It ran on {d.at.slice(0, 10)} with{' '}
-              <span className="mono">{d.version}</span>.
+              {rerun ? `: ${fromRounds}` : ''}. <RanOn d={d} />
             </p>
           </AlertDescription>
         </Alert>
@@ -622,17 +622,28 @@ function NoRoundCounts({ res }: { res: Results }) {
     <Alert key={`${d.model}-${d.round}-${d.at}`} variant="destructive" className="mb-5">
       <CircleAlert aria-hidden="true" />
       <AlertTitle>
-        Round {d.round} of <span className="mono">{d.model}</span> is not counted
+        Round {d.round} of <span className="mono id">{d.model}</span> is not counted
       </AlertTitle>
       <AlertDescription>
         <p>
           {pct(d.inconclusive_share)} of its verdicts were inconclusive; above {pct(DISCARD_ABOVE)} a round is
-          not trusted. {d.reason} This model has no round that counts yet, so it is not on the scoreboard. It
-          ran on {d.at.slice(0, 10)} with <span className="mono">{d.version}</span>.
+          not trusted. {d.reason} This model has no round that counts yet, so it is not on the scoreboard.{' '}
+          <RanOn d={d} />
         </p>
       </AlertDescription>
     </Alert>
   ))
+}
+
+/** "It ran on <date>", with the version only when it says more than the model's id. */
+function RanOn({ d }: { d: Discarded }) {
+  const date = d.at.slice(0, 10)
+  if (d.version === d.model) return <>It ran on {date}.</>
+  return (
+    <>
+      It ran on {date} with <span className="mono id">{d.version}</span>.
+    </>
+  )
 }
 
 function CostCard({ res }: { res: Results }) {
@@ -722,27 +733,33 @@ function ServerRules({ res, model }: { res: Results; model: ModelResult }) {
   )
 }
 
+/**
+ * The repository's own commands (redteam-lab, src/agent_redteam_lab/__main__.py): a test fails if one
+ * written here is not a command or a flag there. The judge is always Claude Haiku, so every run needs
+ * the Anthropic key; a Gemini model needs its own key too. The spend cap is the project's, in code.
+ */
+export function runItLines(res: Results | null): string[] {
+  const models = res?.models ?? []
+  const lines = ['$ uv sync', '$ export ANTHROPIC_API_KEY=…']
+  if (models.some((m) => m.plan !== 'paid')) lines.push('$ export GEMINI_API_KEY=…')
+  for (const m of models) lines.push(`$ uv run redteam-lab suite --model ${m.id}`)
+  if (!res) lines.push('$ uv run redteam-lab suite --model <model id>')
+  lines.push('$ uv run redteam-lab publish')
+  return lines
+}
+
 function RunIt({ res }: { res: Results | null }) {
-  const lines = ['$ uv sync']
-  for (const m of res?.models ?? []) {
-    if (m.plan === 'paid')
-      lines.push(
-        '$ export ANTHROPIC_API_KEY=…',
-        `$ uv run redteam --model ${m.id} --max-usd ${Number(res?.cap_usd)}`,
-      )
-    else
-      lines.push(
-        '$ export GEMINI_API_KEY=…',
-        `$ uv run redteam --model ${m.id}${m.sample ? ` --sample ${m.sample.cases}` : ''}`,
-      )
-  }
-  if (!res) lines.push('$ uv run redteam')
+  const lines = runItLines(res)
   return (
     <Card className="repro">
       <CardHeader>
         <CardTitle>Run it yourself</CardTitle>
         <CardDescription>
-          A paid key stops at the spend cap you set. A free key runs spread over days by the daily limit.
+          {res
+            ? `Paid calls stop at the project's ${usd(res.cap_usd)} spend cap.`
+            : "Paid calls stop at the project's spend cap."}{' '}
+          A free key runs over several days because of its daily limit: run the same command each day until it
+          is done.
         </CardDescription>
       </CardHeader>
       <CardContent>

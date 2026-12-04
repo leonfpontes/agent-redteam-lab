@@ -264,6 +264,22 @@ describe('Scoreboard', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Round 1 of gemini-3-flash is not counted')
   })
 
+  it('the alert names the version only when it says more than the model id, and an id never breaks', async () => {
+    const files = exampleFiles()
+    const res = discardedResults()
+    res.discarded = [
+      { ...res.discarded[0]!, model: 'gemini-3-flash', version: 'gemini-3-flash', round: 1 },
+      { ...res.discarded[0]!, version: res.discarded[0]!.model },
+    ]
+    files['/data/results/latest.json'] = { body: res }
+    renderApp('/scoreboard?model=gemini', files)
+    const [off, own] = await screen.findAllByRole('alert')
+    expect(off).toHaveTextContent(/so it is not on the scoreboard\. It ran on 2030-01-02\.$/)
+    expect(own).toHaveTextContent(/It ran on 2030-01-02\.$/)
+    expect(off!.textContent).not.toMatch(/ with gemini/)
+    for (const id of document.querySelectorAll('[role=alert] .mono')) expect(id).toHaveClass('id') // white-space: nowrap (styles.css)
+  })
+
   it('on the Claude view, only the comparison heading says Gemini has round 1 only', async () => {
     const files = exampleFiles()
     files['/data/results/latest.json'] = { body: partialResults() }

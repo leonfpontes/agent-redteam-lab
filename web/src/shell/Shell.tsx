@@ -33,7 +33,8 @@ export function Shell({ children }: { children: ReactNode }) {
         <p className="examples" role="note">
           <Info aria-hidden="true" className="size-3.5 shrink-0" />
           <span>
-            Example data until <code>uv run redteam</code> runs. The store and its customers are fictional.
+            Example data until the suite runs (<code>uv run redteam-lab suite</code>). The store and its
+            customers are fictional.
           </span>
         </p>
       )}
