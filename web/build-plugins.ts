@@ -78,6 +78,41 @@ function storeJson(path: string): string {
 const body = (key: string, path: string) =>
   key === 'store.json' ? storeJson(path) : readFileSync(path, 'utf8')
 
+/**
+ * The build for the host needs the live API's address: without it, Live would call /v1 on the
+ * demo's own host, which has no API, and show "down" to every visitor. So the build fails instead.
+ * DEMO_API=local is the one way out: a build served on this machine next to a local API (pnpm check,
+ * the e2e), never one that is published.
+ */
+export function apiUrlProblem(url: string | undefined, local: string | undefined): string | null {
+  if (local === 'local') return null
+  const help =
+    'Set VITE_API_URL to the live API address (https://…, the Cloud Run service), or DEMO_API=local for a build that stays on this machine.'
+  if (!url?.trim()) return `VITE_API_URL is not set. ${help}`
+  let parsed: URL
+  try {
+    parsed = new URL(url.trim())
+  } catch {
+    return `VITE_API_URL is not an address. ${help}`
+  }
+  if (parsed.protocol !== 'https:') return `VITE_API_URL must start with https://. ${help}`
+  if (parsed.pathname.replace(/\/+$/, '') !== '' || parsed.search || parsed.hash)
+    return `VITE_API_URL must be the API's origin only, with no path (the demo adds /v1/…). ${help}`
+  return null
+}
+
+/** Fails `vite build` when apiUrlProblem finds one (dev and tests are not builds). */
+export function apiUrlRequired(): Plugin {
+  return {
+    name: 'api-url-required',
+    apply: 'build',
+    configResolved(config) {
+      const problem = apiUrlProblem(config.env.VITE_API_URL as string | undefined, process.env.DEMO_API)
+      if (problem) throw new Error(problem)
+    },
+  }
+}
+
 export function suiteData(repo = REPO): Plugin {
   return {
     name: 'suite-data',

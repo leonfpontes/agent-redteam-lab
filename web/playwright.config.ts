@@ -18,7 +18,8 @@ export default defineConfig({
   ],
   webServer: {
     // The example files, always: the checks name example cases and must not move with each new round.
-    command: `DEMO_DATA=example pnpm build && pnpm exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+    // DEMO_API=local: Live calls /v1 on the preview, which each test answers with page.route.
+    command: `DEMO_DATA=example DEMO_API=local pnpm build &&pnpm exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: BASE,
     timeout: 120_000,
     reuseExistingServer: false,
