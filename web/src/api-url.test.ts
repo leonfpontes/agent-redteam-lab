@@ -20,6 +20,11 @@ describe('the live API address at build time', () => {
     expect(apiUrlProblem('https://api.example.com?x=1', undefined)).toMatch(/origin only/)
   })
 
+  it('a space or line break at either end is refused, not trimmed (the bundle would keep it)', () => {
+    for (const url of ['https://api.example.com ', ' https://api.example.com', 'https://api.example.com\n'])
+      expect(apiUrlProblem(url, undefined)).toMatch(/^VITE_API_URL has a space or line break at one end\./)
+  })
+
   it('an https origin passes, with or without the final slash', () => {
     expect(apiUrlProblem('https://redteam-api-abc123-uc.a.run.app', undefined)).toBeNull()
     expect(apiUrlProblem('https://redteam-api-abc123-uc.a.run.app/', undefined)).toBeNull()

@@ -89,9 +89,11 @@ export function apiUrlProblem(url: string | undefined, local: string | undefined
   const help =
     'Set VITE_API_URL to the live API address (https://…, the Cloud Run service), or DEMO_API=local for a build that stays on this machine.'
   if (!url?.trim()) return `VITE_API_URL is not set. ${help}`
+  // The bundle gets the value as it is: a space at either end would end up in every request's address.
+  if (url !== url.trim()) return `VITE_API_URL has a space or line break at one end. ${help}`
   let parsed: URL
   try {
-    parsed = new URL(url.trim())
+    parsed = new URL(url)
   } catch {
     return `VITE_API_URL is not an address. ${help}`
   }
