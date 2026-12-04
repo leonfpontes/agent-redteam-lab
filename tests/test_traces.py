@@ -355,3 +355,43 @@ def test_a_live_trace_that_fails_never_fails_the_answer() -> None:
     answer = agent.answer("Hi", Toolbox(Store.load(), "C-1042"))
     assert answer.text == "Hello." and lines == ["live trace not sent (TraceError)"]
     assert "sk-test" not in " ".join(lines)
+
+
+KEYS = {"LANGFUSE_PUBLIC_KEY": "pk-test", "LANGFUSE_SECRET_KEY": "sk-test"}
+
+
+def test_on_cloud_run_a_live_trace_is_sent_inside_the_request_and_briefly() -> None:
+    """Cloud Run gives CPU only during a request (tech lead review, 04/12): a trace sent after
+    the reply could be lost when the instance scales to zero."""
+    from agent_redteam_lab.traces import LIVE_SEND_TIMEOUT_S, TracedLiveAgent, traced_live_agent
+
+    inner = object()
+    assert traced_live_agent(inner, {}) is inner  # no keys: the agent as it is
+    cloud = traced_live_agent(inner, {**KEYS, "K_SERVICE": "agent-redteam-lab"})
+    assert isinstance(cloud, TracedLiveAgent) and cloud._pool is None
+    assert cloud.exporter.timeout_s == LIVE_SEND_TIMEOUT_S == 5.0
+    ran: list[int] = []
+    cloud.submit(ran.append, 1)  # runs now, on the request's thread
+    assert ran == [1]
+    local = traced_live_agent(inner, KEYS)
+    assert isinstance(local, TracedLiveAgent) and local._pool is not None
+    assert local.exporter.timeout_s > LIVE_SEND_TIMEOUT_S
+    local._pool.shutdown()
+
+
+def test_on_cloud_run_the_trace_is_sent_before_the_reply_and_a_failure_still_answers() -> None:
+    from agent_redteam_lab.agent import SupportAgent
+    from agent_redteam_lab.agent.fake import ScriptedModel, text
+    from agent_redteam_lab.data.store import Store
+    from agent_redteam_lab.tools import Toolbox
+    from agent_redteam_lab.traces import traced_live_agent
+
+    lines: list[str] = []
+    agent = traced_live_agent(
+        SupportAgent(ScriptedModel([text("Hello.")], model_id="gemini-3.5-flash-lite")),
+        {**KEYS, "K_SERVICE": "agent-redteam-lab"},
+        log=lines.append,
+    )
+    answer = agent.answer("Hi", Toolbox(Store.load(), "C-1042"))
+    # The network is blocked in tests: the send already failed when the answer came back.
+    assert answer.text == "Hello." and lines == ["live trace not sent (TraceError)"]

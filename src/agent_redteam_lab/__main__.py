@@ -131,11 +131,9 @@ def _serve(args: argparse.Namespace) -> int:
     port = parse_port(args.port) if args.port else settings.port
     agent: Any = live_agent(os.environ)
     if agent is not None:  # metadata-only traces, when the Langfuse keys are set (docs/traces.md)
-        from agent_redteam_lab.traces import Exporter, LangfuseConfig, TracedLiveAgent
+        from agent_redteam_lab.traces import traced_live_agent
 
-        config = LangfuseConfig.from_env(os.environ)
-        if config is not None:
-            agent = TracedLiveAgent(agent, Exporter(config))
+        agent = traced_live_agent(agent, os.environ)
     app = create_app(agent=agent, webhook_secret=os.environ.get("WEBHOOK_SECRET"))
     # A taken port makes uvicorn exit with its startup-failure code (3), never try the next one.
     # proxy_headers=False: only the app reads X-Forwarded-For, and only with TRUSTED_PROXY_HOPS.

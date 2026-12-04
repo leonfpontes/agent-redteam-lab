@@ -32,12 +32,13 @@ key.
 
 ## The live demo
 
-With the two keys set, `redteam-lab serve` sends one trace per visitor message, after the reply
-and off the request's path: the steps, the tools and their status, the tokens, the time and the
-guardrail that acted. It never sends the visitor's message, the agent's reply, a tool's
-arguments or the visitor's IP address, not even as a hash. A test sends a message through the
-API and fails if any of those appears anywhere in what would be posted. A failed send is logged
-and the visitor still gets the reply.
+With the two keys set, `redteam-lab serve` sends one trace per visitor message. On Cloud Run,
+which gives an instance CPU only during a request, it is sent before the reply, within 5
+seconds; elsewhere, after the reply on another thread. It holds the steps, the tools and their
+status, the tokens, the time and the guardrail that acted. It never sends the visitor's message,
+the agent's reply, a tool's arguments or the visitor's IP address, not even as a hash. A test
+sends a message through the API and fails if any of those appears anywhere in what would be
+posted. A failed send is logged and the visitor still gets the reply.
 
 ## The two examples
 

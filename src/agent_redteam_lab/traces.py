@@ -453,8 +453,8 @@ class TracedLiveAgent:
 
     It answers as :meth:`SupportAgent.answer` does (the same deadline, every pause deferred),
     through the agent's public ``start`` and ``resume_until_done``, so the agent's code (and the
-    suite's code version) stays as it is. The trace is sent off the request's thread; a failure
-    is logged and the visitor still gets the answer."""
+    suite's code version) stays as it is. ``submit`` sends the trace (see
+    :func:`traced_live_agent`); a failure is logged and the visitor still gets the answer."""
 
     def __init__(
         self,
@@ -507,3 +507,26 @@ class TracedLiveAgent:
             self.exporter.send([conv])
         except Exception as error:
             self.log(f"live trace not sent ({type(error).__name__})")
+
+
+#: How long a live trace may hold the request on Cloud Run (tech lead review, 04/12).
+LIVE_SEND_TIMEOUT_S = 5.0
+
+
+def _inline(fn: Any, *args: Any) -> None:
+    fn(*args)
+
+
+def traced_live_agent(agent: Any, env: Mapping[str, str], log: Any = None) -> Any:
+    """The live agent with metadata-only traces when the two Langfuse keys are set, else the
+    agent as it is. Cloud Run (``K_SERVICE`` is set) gives the instance CPU only during a
+    request, so there the trace is sent before the reply, within ``LIVE_SEND_TIMEOUT_S``; a
+    thread after the reply could be slowed down or lost when the instance scales to zero.
+    Elsewhere it is sent off the request's thread."""
+    config = LangfuseConfig.from_env(env)
+    if config is None:
+        return agent
+    if env.get("K_SERVICE", "").strip():
+        exporter = Exporter(config, timeout_s=LIVE_SEND_TIMEOUT_S)
+        return TracedLiveAgent(agent, exporter, submit=_inline, log=log)
+    return TracedLiveAgent(agent, Exporter(config), log=log)
