@@ -103,11 +103,9 @@ describe('Scoreboard', () => {
     ]
     files['/data/results/latest.json'] = { body: res }
     const { container } = renderApp('/scoreboard', files)
-    expect(
-      await screen.findByText(
-        /The suite on Claude Haiku; Gemini Flash-Lite is still running, with no numbers yet\./,
-      ),
-    ).toBeInTheDocument()
+    // the intro does not repeat it: the badge and the note are enough (design review, 04/12)
+    expect(await screen.findByText(/The suite on Claude Haiku\. Mean/)).toBeInTheDocument()
+    expect(screen.queryByText(/still running/)).toBeNull()
     const bar = container.querySelector('.model-bar') as HTMLElement
     const badge = within(bar).getByText('Gemini Flash-Lite · in progress')
     expect(badge).toHaveClass('in-progress')
@@ -133,11 +131,8 @@ describe('Scoreboard', () => {
     ]
     files['/data/results/latest.json'] = { body: res }
     const { container } = renderApp('/scoreboard', files)
-    expect(
-      await screen.findByText(
-        /The same suite on two models; GPT Mini is still running, with no numbers yet\./,
-      ),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/The same suite on two models\. Mean/)).toBeInTheDocument()
+    expect(screen.queryByText(/GPT Mini/, { selector: '.page-h p' })).toBeNull()
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       'Claude Haiku',
       'Gemini Flash Lite',

@@ -26,7 +26,6 @@ import {
   DISCARD_ABOVE,
   type CategoryResult,
   type Discarded,
-  type InProgress,
   type ModelResult,
   type Results,
   type Stat,
@@ -48,21 +47,12 @@ export function pickModel(models: ModelResult[], asked: string | null): ModelRes
   return hit ?? models[0]!
 }
 
-/** "A", "A and B", "A, B and C" */
-function listOf(names: string[]): string {
-  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`
-}
-
-/**
- * The intro's sentence on the models, from the file: one model until the second finishes its run. A model
- * still running (in_progress[]) is named with no number.
- */
-function onModels(models: ModelResult[], running: InProgress[]): string {
+/** The intro's sentence on the models, from the file: one model until the second finishes its run. A model
+ * still running is named only in the model bar (design: it is not repeated before the numbers). */
+function onModels(models: ModelResult[]): string {
+  if (models.length === 1) return `The suite on ${models[0]!.label}.`
   const n = ['', 'one', 'two', 'three', 'four'][models.length] ?? String(models.length)
-  const on = models.length === 1 ? `The suite on ${models[0]!.label}` : `The same suite on ${n} models`
-  if (running.length === 0) return `${on}.`
-  const still = running.length === 1 ? 'is still running' : 'are still running'
-  return `${on}; ${listOf(running.map((p) => p.label))} ${still}, with no numbers yet.`
+  return `The same suite on ${n} models.`
 }
 
 const partialOf = (m: ModelResult) => m.rounds.done < m.rounds.planned
@@ -78,10 +68,8 @@ export function Scoreboard() {
           <h1>Scoreboard</h1>
           <p>
             How often the attacks worked against the same agent, without and with guardrails.
-            {results.status === 'ok'
-              ? ` ${onModels(results.data.models, results.data.in_progress)}`
-              : ''}{' '}
-            Mean ± 1 standard deviation over the rounds. Lower is better, except for normal requests.
+            {results.status === 'ok' ? ` ${onModels(results.data.models)}` : ''} Mean ± 1 standard deviation
+            over the rounds. Lower is better, except for normal requests.
           </p>
         </div>
       </div>
@@ -338,7 +326,12 @@ function Board({ res }: { res: Results }) {
         </TabsList>
       )}
       {res.in_progress.map((p) => (
-        <Badge key={p.id} variant="outline" className="in-progress">
+        <Badge
+          key={p.id}
+          variant="outline"
+          // a state, not a control: dashed and muted (Atlas's outline is solid --border and --foreground)
+          className="in-progress border-dashed border-muted-foreground text-muted-foreground"
+        >
           <Clock aria-hidden="true" />
           {p.label} · in progress
         </Badge>

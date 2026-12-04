@@ -1530,17 +1530,7 @@ footer.site .legal {
   width: 12px;
   height: 12px;
 }
-/* A model still running (in_progress[]): named next to the tabs, with no number. Dashed: not a tab. */
-.badge.in-progress {
-  border-style: dashed;
-  border-color: var(--muted-foreground);
-  color: var(--foreground);
-  background: var(--background);
-}
-.badge.in-progress svg {
-  width: 12px;
-  height: 12px;
-}
+/* A model still running (in_progress[]): its note under the model bar. The badge's look is in its classes. */
 .in-progress-note {
   flex-basis: 100%;
   margin: 0;

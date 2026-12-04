@@ -262,6 +262,22 @@ test('a model in progress: its badge on one line, its note inside the screen, re
       await page.goto(`/scoreboard?${theme}`)
       const badge = page.locator('.model-bar .in-progress')
       await expect(badge).toHaveText('Gemini Flash-Lite · in progress')
+      // it reads as a state, not as a tab or a button: dashed, in the muted color
+      const look = await badge.evaluate((el) => {
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--muted-foreground)'
+        el.parentElement!.append(probe)
+        const muted = getComputedStyle(probe).color
+        probe.remove()
+        const cs = getComputedStyle(el)
+        return { style: cs.borderTopStyle, border: cs.borderTopColor, color: cs.color, muted }
+      })
+      expect(look, `${width}px ${theme}`).toEqual({
+        style: 'dashed',
+        border: look.muted,
+        color: look.muted,
+        muted: look.muted,
+      })
       await expect(page.locator('.model-bar .in-progress-note')).toContainText('daily limit')
       await page.evaluate(() => document.fonts.ready)
       const lines = await linesOf(page, '.model-bar .in-progress, .model-bar .model-name')
