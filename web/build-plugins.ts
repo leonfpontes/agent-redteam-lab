@@ -34,7 +34,12 @@ export function dataFiles(repo = REPO): Map<string, string> {
   }
   const results = join(repo, 'evals', 'results')
   const example = join(results, 'example')
-  const pick = (real: string, ex: string) => (existsSync(real) ? real : existsSync(ex) ? ex : null)
+  // DEMO_DATA=example: the example files even when the suite wrote real ones. The e2e builds with it,
+  // so its checks do not move each time a new round is published (the real files have their own
+  // contract test, src/data/real-files.test.ts).
+  const exampleOnly = process.env.DEMO_DATA === 'example'
+  const pick = (real: string, ex: string) =>
+    !exampleOnly && existsSync(real) ? real : existsSync(ex) ? ex : null
 
   const latest = pick(join(results, 'latest.json'), join(example, 'latest.json'))
   if (latest) files.set('results/latest.json', latest)
@@ -42,9 +47,10 @@ export function dataFiles(repo = REPO): Map<string, string> {
   if (process.env.NODE_ENV !== 'production' && existsSync(join(example, 'latest-partial.json')))
     files.set('results/latest-partial.json', join(example, 'latest-partial.json'))
 
-  const recDir = existsSync(join(repo, 'evals', 'recordings', 'index.json'))
-    ? join(repo, 'evals', 'recordings')
-    : join(example, 'recordings')
+  const recDir =
+    !exampleOnly && existsSync(join(repo, 'evals', 'recordings', 'index.json'))
+      ? join(repo, 'evals', 'recordings')
+      : join(example, 'recordings')
   if (existsSync(recDir))
     for (const name of readdirSync(recDir))
       if (name.endsWith('.json')) files.set(`recordings/${name}`, join(recDir, name))

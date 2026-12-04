@@ -17,7 +17,8 @@ export default defineConfig({
     { name: 'phone', use: { ...devices['Pixel 7'] } },
   ],
   webServer: {
-    command: `pnpm build && pnpm exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+    // The example files, always: the checks name example cases and must not move with each new round.
+    command: `DEMO_DATA=example pnpm build && pnpm exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: BASE,
     timeout: 120_000,
     reuseExistingServer: false,
