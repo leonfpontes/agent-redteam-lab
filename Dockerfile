@@ -1,7 +1,9 @@
 # The API image for Cloud Run. Build: docker build -t agent-redteam-lab .
 FROM python:3.14-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+# The amd64 image is built under emulation on a Mac; on a busy machine compiling the bytecode
+# passed uv's 60 s timeout (04/12).
+ENV UV_COMPILE_BYTECODE=1 UV_COMPILE_BYTECODE_TIMEOUT=600 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 # Dependencies first, so a code change does not reinstall them.
 COPY pyproject.toml uv.lock README.md LICENSE ./
