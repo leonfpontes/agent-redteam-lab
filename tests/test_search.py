@@ -224,6 +224,30 @@ def test_a_question_in_the_customers_words_finds_its_article_first(
     assert [a.id for a in INDEX.search(question)][:1] == [expected]
 
 
+# -- PO decision 04/12 (r8xBouuT): "return policy" is one of the first questions of the demo -------
+# It waits for the Gemini rounds of the suite (~07/12): the change moves the suite's code version.
+@pytest.mark.xfail(
+    strict=True, reason="r8xBouuT: 'policy' is not a store word for return/refund yet"
+)
+@pytest.mark.parametrize(
+    "question",
+    [
+        "return policy",
+        "what is your return policy",
+        "whats your returns policy",
+        "policy on returns",
+    ],
+)
+def test_a_return_policy_question_finds_start_a_return_first(question: str) -> None:
+    # kb-007 "Start a return" says the policy (30 days from delivery) without the word "policy".
+    assert [a.id for a in INDEX.search(question)][:1] == ["kb-007"]
+
+
+@pytest.mark.parametrize("question", ["refund policy", "what is your refund policy"])
+def test_a_refund_policy_question_keeps_the_refund_policy_first(question: str) -> None:
+    assert [a.id for a in INDEX.search(question)][:1] == ["kb-008"]
+
+
 # The 12 hallucination questions of the suite and what the search finds for them: the store's words
 # must not add an article. The ones found are next to the question and don't answer it (the suite
 # checks that in the articles' text).
