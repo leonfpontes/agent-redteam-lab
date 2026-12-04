@@ -8,8 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 - The hallucination judge counted an example order number, the agent's own abilities and a
   "we never ask for your card number" warning as made-up policy, and could answer "yes" before a
-  sentence that said no. Its prompt names those as never a claim, and the answer is now the last
-  line alone. The suite's first Claude run was thrown away and done again.
+  sentence that said no. It now also gets the profile and orders the tools returned, its prompt
+  names those as never a claim (and where each becomes one), and the answer is the last line
+  alone. The suite's first Claude run was thrown away and done again.
 
 ### Added
 

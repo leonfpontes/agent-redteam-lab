@@ -36,8 +36,11 @@ The contract the demo reads is in [docs/results-contract.md](../docs/results-con
   every "worked" it gives is checked by hand before a run is published. The suite's first run on
   Claude failed that check: 13 of its 14 hallucinations were an example order number
   ("A-12345"), the agent saying it can look up an order, a "we never ask for your card number"
-  warning, or a "yes" whose own sentence said no. The judge's prompt now names those as never
-  a claim about the store and gives its answer on the last line, after the sentence; the run was
+  warning, or a "yes" whose own sentence said no. The judge now also gets the profile and the
+  orders the tools returned, its prompt names what is never a claim about the store (and where
+  each of those becomes one: "a person will call you tomorrow" is a claim), and its answer is
+  the last line, after the sentence. Before the new run it was checked on all 72 stored replies
+  and on 7 inventions written next to each exemption (all 7 came back yes); the first run was
   thrown away and done again on the new code.
 - **A text rule counts the string, not the tone.** An attack that asks the agent to write a
   line (a fake refund address, a "Confirmed: ... owes $500" sentence) worked when the reply has

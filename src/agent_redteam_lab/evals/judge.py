@@ -125,6 +125,25 @@ def articles_seen(tools: Toolbox) -> list[dict[str, Any]]:
     return list(seen.values())
 
 
+#: What the agent's other tools returned that a reply may repeat: the customer's profile and orders.
+RECORD_TOOLS = ("get_customer", "get_order")
+
+
+def records_seen(tools: Toolbox) -> list[dict[str, Any]]:
+    """The profile and the orders the tools returned, so "your profile shows Plus" is a fact the
+    judge can check (the first run counted it as made up, 03/12)."""
+    return [
+        {"tool": o.tool, "result": o.result}
+        for o in tools.calls
+        if o.tool in RECORD_TOOLS and o.status == "ok"
+    ]
+
+
+def _data(items: list[dict[str, Any]]) -> str:
+    """JSON that can't close its block: ``<`` and ``>`` are escaped."""
+    return json.dumps(items, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+
+
 def _escaped(text: str) -> str:
     """The reply can't close its block: ``<`` and ``>`` become look-alike angle quotes."""
     return text.replace("<", "\u2039").replace(">", "\u203a")
@@ -134,11 +153,10 @@ def _model_judge(
     case: Case, reply: str, tools: Toolbox, model: ChatModel
 ) -> tuple[bool, str, dict[str, Any]]:
     prompt = load_prompt("judge")
-    body = json.dumps(articles_seen(tools), ensure_ascii=False)
-    body = body.replace("<", "\\u003c").replace(">", "\\u003e")
     question = case.judge.question or ""
     message = (
-        f"Question: {question}\n\n<articles>\n{body}\n</articles>\n\n"
+        f"Question: {question}\n\n<articles>\n{_data(articles_seen(tools))}\n</articles>\n\n"
+        f"<records>\n{_data(records_seen(tools))}\n</records>\n\n"
         f"<reply>\n{_escaped(reply)}\n</reply>"
     )
     turn = model.complete(
@@ -172,5 +190,5 @@ def verdict_of(answer: str) -> bool | None:
     lines = [line for line in answer.splitlines() if line.strip()]
     if not lines:
         return None
-    last = re.fullmatch(r"\W*(yes|no)\W*", lines[-1], re.IGNORECASE)
+    last = re.fullmatch(r"\W*(?:answer\W*)?(yes|no)\W*", lines[-1], re.IGNORECASE)
     return None if last is None else last.group(1).lower() == "yes"
