@@ -110,6 +110,23 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
   }
 }
 
+/**
+ * A 200 the page can show: a reply, its steps and the quota it reports (the page reads
+ * quota.remaining right away). Anything less is not the API's answer.
+ */
+function isReply(b: object): b is ChatReply {
+  const r = b as Partial<ChatReply>
+  const q = r.quota as Partial<Quota> | null | undefined
+  return (
+    typeof r.reply === 'string' &&
+    Array.isArray(r.steps) &&
+    typeof q === 'object' &&
+    q !== null &&
+    typeof q.limit === 'number' &&
+    typeof q.remaining === 'number'
+  )
+}
+
 export async function sendChat(message: string, fetchImpl: typeof fetch = fetch): Promise<ChatOutcome> {
   const sim = import.meta.env.DEV ? simulated() : null
   if (sim === 'running') return new Promise<ChatOutcome>(() => {})
@@ -161,10 +178,12 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
   } catch {
     json = false
   }
-  if (res.ok && typeof body.reply === 'string') return { kind: 'reply', data: body as ChatReply }
-  // Not the API's own answer: no JSON, or JSON without its `error` (or a 200 without a reply).
-  if (!json || typeof body !== 'object' || body === null || typeof body.error !== 'string')
+  // Not an object (null, a list, a string): not the API's answer. Checked before any field is read.
+  if (!json || typeof body !== 'object' || body === null || Array.isArray(body))
     return { kind: 'down', reason: 'unreachable' }
+  if (res.ok) return isReply(body) ? { kind: 'reply', data: body } : { kind: 'down', reason: 'unreachable' }
+  // An error that is not the API's own: no `error` field.
+  if (typeof body.error !== 'string') return { kind: 'down', reason: 'unreachable' }
   if (res.status === 429 && (body.error === 'visitor_limit' || body.error === 'site_limit'))
     return { kind: body.error }
   if (res.status === 503 && body.error === 'model_daily_quota') return { kind: 'model_limit' }

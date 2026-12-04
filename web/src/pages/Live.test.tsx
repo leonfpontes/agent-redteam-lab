@@ -326,6 +326,22 @@ describe('Live', () => {
       async () => new Response(JSON.stringify({ detail: 'x' }), { status: 502 }),
     ],
     ['a 200 that is not JSON', async () => new Response('ok', { status: 200 })],
+    // these once threw before any check, and the page stayed on "The agent is working"
+    ['a 200 with a null body', async () => new Response('null', { status: 200 })],
+    ['a 500 with a null body', async () => new Response('null', { status: 500 })],
+    ['a 200 that is a list', async () => new Response('[]', { status: 200 })],
+    [
+      'a 200 with a reply and no quota',
+      async () => new Response(JSON.stringify({ reply: 'Hi.', steps: [], trace_id: null }), { status: 200 }),
+    ],
+    [
+      'a 200 with a reply and no steps',
+      async () =>
+        new Response(
+          JSON.stringify({ reply: 'Hi.', trace_id: null, quota: { limit: 5, remaining: 3, resets_at: 'x' } }),
+          { status: 200 },
+        ),
+    ],
   ])('after Send, %s', (_, answer) => {
     it('is live mode down: no agent error, the field closes, the recordings in its place', async () => {
       const { container, user } = renderApp('/live', files({ 'POST /v1/chat': answer }))
