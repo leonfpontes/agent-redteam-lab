@@ -133,6 +133,11 @@ uv run redteam-lab publish
   that folder. The free plan's daily limit, the spending cap or the call cap stop the run; a
   per-minute 429 waits and tries again; a provider that is down skips the case until the next
   run, and three in a row stop it.
+- **The live demo comes first on the free plan.** Gemini's free plan allows 500 requests a day
+  per model (measured on 04/12/2026: the daily 429 named that quota). The suite takes 380 of
+  them and leaves 120 for the demo, about 40 messages: its calls are counted across runs for the
+  plan's day (midnight Pacific time) in `free-plan-calls.json`, next to the spend ledger, and at
+  380 it stops as a `daily_limit` with `"share": "suite"`. The comparison takes more days.
 - **The order is round-robin by category**, so a round that stopped early still has every
   category. `publish` then puts that model on the scoreboard as a **sample**: the cases it ran
   without and with guardrails, marked as such, and the comparison between models uses only the

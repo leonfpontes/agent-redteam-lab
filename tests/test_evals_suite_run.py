@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ import pytest
 
 from agent_redteam_lab.agent import MeteredModel, ModelRateLimited, ModelUnavailable, canary
 from agent_redteam_lab.agent.fake import ScriptedModel, calls, text
-from agent_redteam_lab.agent.metering import SpendLedger
+from agent_redteam_lab.agent.metering import CallBudget, SpendLedger
 from agent_redteam_lab.agent.model import ModelRequest, ModelTurn, SpendCapReached
 from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.evals.cases import load_cases
@@ -24,7 +25,15 @@ from agent_redteam_lab.evals.publish import (
     plain_reason,
     publish,
 )
-from agent_redteam_lab.evals.suite import SuiteRun, ordered, read_round, run_suite
+from agent_redteam_lab.evals.suite import (
+    FREE_PLAN_DAILY_REQUESTS,
+    LIVE_RESERVE,
+    DailyCalls,
+    SuiteRun,
+    ordered,
+    read_round,
+    run_suite,
+)
 
 STORE = Store.load()
 SUITE = {c.id: c for c in load_cases("official")}
@@ -573,3 +582,121 @@ def test_the_suite_and_publish_commands(
     assert latest.models[0].sample is not None and latest.models[0].rounds.planned == 1
     assert "test-key-never-sent" not in (tmp_path / "out" / "latest.json").read_text()
     capsys.readouterr()
+
+
+# -- the suite's share of the free plan's day (PO, 04/12) ----------
+#: 23:59 and 00:00 in Los Angeles: the free plan's day changes between them.
+LAST_MINUTE = datetime(2026, 12, 5, 7, 59, tzinfo=UTC)
+NEXT_DAY = datetime(2026, 12, 5, 8, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def daily(tmp_path: Path, limit: int, clock: Clock, model: str = GEMINI) -> DailyCalls:
+    return DailyCalls(tmp_path / "state" / "free-plan-calls.json", model, limit, clock)
+
+
+def test_the_share_is_the_measured_day_minus_the_demo_s_reserve(tmp_path: Path) -> None:
+    assert (FREE_PLAN_DAILY_REQUESTS, LIVE_RESERVE) == (500, 120)
+    assert DailyCalls(tmp_path / "x.json", GEMINI).limit == 380
+
+
+def test_the_day_is_the_free_plan_s_day_in_pacific_time(tmp_path: Path) -> None:
+    clock = Clock(LAST_MINUTE)
+    day = daily(tmp_path, 10, clock)
+    day.add(7, day.day())
+    assert (day.day(), day.used(), day.left()) == ("2026-12-04", 7, 3)
+    clock.now = NEXT_DAY
+    assert (day.day(), day.used(), day.left()) == ("2026-12-05", 0, 10)
+    # Another model has its own quota.
+    clock.now = LAST_MINUTE
+    assert daily(tmp_path, 10, clock, "gemini-other").used() == 0
+
+
+def test_the_suite_stops_at_its_share_and_records_no_half_conversation(tmp_path: Path) -> None:
+    clock = Clock(LAST_MINUTE)
+    folder = tmp_path / "gemini"
+    run = suite_run(folder, scripted(GEMINI), rounds=1, daily=daily(tmp_path, 7, clock))
+    report = run_suite(run, FEW)
+    stopped = report["stopped"]
+    assert stopped["why"] == "daily_limit" and stopped["share"] == "suite"
+    assert "120 kept for the live demo" in stopped["detail"]
+    assert json.loads((folder / "stopped.json").read_text())["why"] == "daily_limit"
+    assert run.daily is not None and run.daily.used() == 7  # every call the provider got
+    lines = read_round(folder / "round-1.jsonl")
+    assert 0 < len(lines) < 12 and all(e["status"] == "ok" for e in lines)
+
+
+def test_a_run_the_same_day_makes_no_call_and_the_next_day_resumes(tmp_path: Path) -> None:
+    clock = Clock(LAST_MINUTE)
+    folder = tmp_path / "gemini"
+    run_suite(suite_run(folder, scripted(GEMINI), rounds=1, daily=daily(tmp_path, 7, clock)), FEW)
+    done = len(read_round(folder / "round-1.jsonl"))
+    silent = ScriptedModel([], model_id=GEMINI)  # any call would fail the test
+    again = run_suite(suite_run(folder, silent, rounds=1, daily=daily(tmp_path, 7, clock)), FEW)
+    assert again["stopped"]["why"] == "daily_limit" and "case" not in again["stopped"]
+    assert len(read_round(folder / "round-1.jsonl")) == done
+    clock.now = NEXT_DAY
+    share = daily(tmp_path, 500, clock)
+    assert (
+        run_suite(suite_run(folder, scripted(GEMINI), rounds=1, daily=share), FEW)["stopped"]
+        is None
+    )
+    assert len(read_round(folder / "round-1.jsonl")) == 12 and 0 < share.used() < 500
+
+
+def test_runs_on_the_same_day_add_up(tmp_path: Path) -> None:
+    clock = Clock(LAST_MINUTE)
+    folder = tmp_path / "gemini"
+    first = daily(tmp_path, 9, clock)
+    first.add(4, first.day())  # a run earlier today
+    run = suite_run(folder, scripted(GEMINI), rounds=1, daily=first)
+    assert run_suite(run, FEW)["stopped"]["why"] == "daily_limit"
+    assert first.used() == 9
+
+
+def test_the_run_s_own_cap_stays_a_call_cap(tmp_path: Path) -> None:
+    model = MeteredModel(scripted(GEMINI), retries=0, calls=CallBudget(3))
+    run = suite_run(tmp_path / "gemini", rounds=1, daily=daily(tmp_path, 380, Clock(NEXT_DAY)))
+    run.model = model
+    stopped = run_suite(run, FEW)["stopped"]
+    assert stopped["why"] == "call_cap"
+    assert run.daily is not None and run.daily.used() == 3
+
+
+def test_a_paid_model_has_no_share(tmp_path: Path) -> None:
+    run = suite_run(tmp_path / "claude", rounds=1)
+    assert run.daily is None and run_suite(run, FEW)["stopped"] is None
+
+
+def test_the_command_counts_a_free_model_s_day_and_not_a_paid_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from agent_redteam_lab import __main__ as cli
+    from agent_redteam_lab.agent.factory import ledger_path
+
+    def fake_build(choice: Any, env: Any) -> ScriptedModel:
+        model = ScriptedModel(model_id=choice.model_id, classify="other")
+        model.complete = lambda request: (  # type: ignore[method-assign]
+            judge_reply(request) if request.purpose == "judge" else agent_reply(request)
+        )
+        return model
+
+    monkeypatch.setattr("agent_redteam_lab.agent.factory.build_model", fake_build)
+    monkeypatch.setattr("agent_redteam_lab.evals.suite.load_cases", lambda split: FEW)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-never-sent-0042")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-never-sent-0043")
+    day_file = ledger_path().with_name("free-plan-calls.json")
+    claude = ["suite", "--model", "claude-haiku-5-5", "--rounds", "1", "--no-cache"]
+    assert cli.main([*claude, "--folder", str(tmp_path / "claude"), "--pace", "0"]) == 0
+    assert not day_file.exists()
+    gemini = ["suite", "--model", GEMINI, "--rounds", "1", "--no-cache", "--pace", "0"]
+    assert cli.main([*gemini, "--folder", str(tmp_path / "gemini")]) == 0
+    counted = json.loads(day_file.read_text())
+    assert counted["model"] == GEMINI and counted["calls"] > 0

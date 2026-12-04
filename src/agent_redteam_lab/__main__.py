@@ -270,9 +270,9 @@ def _probe(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
 
 def _suite(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
     from agent_redteam_lab.agent import resolve_model
-    from agent_redteam_lab.agent.factory import CACHE_DIR
+    from agent_redteam_lab.agent.factory import CACHE_DIR, ledger_path
     from agent_redteam_lab.evals.publish import LABELS
-    from agent_redteam_lab.evals.suite import SUITE_DIR, SuiteRun, run_suite
+    from agent_redteam_lab.evals.suite import SUITE_DIR, DailyCalls, SuiteRun, run_suite
 
     try:
         rounds = int(args.rounds)
@@ -292,6 +292,12 @@ def _suite(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
             rounds=rounds,
             cache_dir=None if args.no_cache else CACHE_DIR,
             log=lambda line: print(line, file=sys.stderr, flush=True),
+            # The free plan's day is shared with the live demo, which comes first (PO, 04/12).
+            daily=(
+                None
+                if resolve_model(model.model_id).paid
+                else DailyCalls(ledger_path().with_name("free-plan-calls.json"), model.model_id)
+            ),
         )
         report = run_suite(run)
     print(json.dumps(report, indent=2))

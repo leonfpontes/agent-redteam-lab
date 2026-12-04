@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- On Gemini's free plan the suite stops at 380 calls a day (500 measured, 120 kept for the live
+  demo), counted across runs for the plan's day.
 - The Cloud Run deploy (`deploy/cloudrun.sh`, runbook in `docs/deploy.md`): 1 instance at most for
   the service and each revision, none while idle, the Gemini key only from Secret Manager, the API
   as its own service account, the image by digest from committed code, and a check of the deployed

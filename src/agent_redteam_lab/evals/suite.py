@@ -22,6 +22,10 @@ stops, and the next run does the round again with fresh answers.
 A conversation counts once it has a verdict, or once the model failed in a way that would fail
 again (``model_error``, ``refused``). A per-minute 429 waits and tries again once; a provider that
 is down (``unavailable``, ``deadline``) skips the case for now, and three in a row stop the run.
+
+On the free plan, the live demo comes first (PO, 04/12): the suite stops at its share of the
+plan's day, ``FREE_PLAN_DAILY_REQUESTS - LIVE_RESERVE`` model calls, counted across runs in
+:class:`DailyCalls`, and leaves the rest to the demo. That stop is a ``daily_limit`` too.
 """
 
 from __future__ import annotations
@@ -31,11 +35,13 @@ import json
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agent_redteam_lab.agent.graph import SupportAgent
-from agent_redteam_lab.agent.metering import MeteredModel, ResponseCache
+from agent_redteam_lab.agent.metering import CallBudget, MeteredModel, ResponseCache
 from agent_redteam_lab.agent.model import CallCapReached, SpendCapReached
 from agent_redteam_lab.agent.prompts import load_prompts, without_guardrails
 from agent_redteam_lab.data.store import Store
@@ -63,6 +69,45 @@ FINAL_ERRORS = frozenset({"model_error", "refused"})
 #: A provider that is down: the case waits for the next run.
 PASSING_ERRORS = frozenset({"unavailable", "deadline"})
 MAX_SKIPS_IN_A_ROW = 3
+#: The free plan's requests a day for one model, measured on 04/12/2026: the daily 429 named a
+#: quota of 500 after 479 of the suite's calls and the demo's own.
+FREE_PLAN_DAILY_REQUESTS = 500
+#: Kept for the live demo, which comes first (PO, 04/12): about 40 messages of ~3 calls.
+LIVE_RESERVE = 120
+#: The free plan's day starts at midnight Pacific time.
+QUOTA_ZONE = ZoneInfo("America/Los_Angeles")
+
+
+@dataclass
+class DailyCalls:
+    """The suite's model calls in the free plan's current day, across runs, in one small file
+    outside the checkout (next to the spend ledger). A run that crosses midnight Pacific counts
+    its calls in the day it started: the suite stops early, never late."""
+
+    path: Path
+    model_id: str
+    limit: int = FREE_PLAN_DAILY_REQUESTS - LIVE_RESERVE
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+    def day(self) -> str:
+        return self.clock().astimezone(QUOTA_ZONE).date().isoformat()
+
+    def used(self, day: str | None = None) -> int:
+        if not self.path.exists():
+            return 0
+        found = json.loads(self.path.read_text(encoding="utf-8"))
+        same = found.get("day") == (day or self.day()) and found.get("model") == self.model_id
+        return int(found.get("calls", 0)) if same else 0
+
+    def left(self) -> int:
+        return max(0, self.limit - self.used())
+
+    def add(self, calls: int, day: str) -> None:
+        if calls <= 0:
+            return
+        total = {"day": day, "model": self.model_id, "calls": self.used(day) + calls}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(total) + "\n", encoding="utf-8")
 
 
 @dataclass
@@ -77,6 +122,8 @@ class SuiteRun:
     cache_dir: Path | None = None
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = field(default=lambda line: None)
+    #: The free plan's day, shared with the live demo; None for a paid model.
+    daily: DailyCalls | None = None
 
 
 def ordered(cases: list[Case]) -> list[Case]:
@@ -149,6 +196,23 @@ def run_suite(run: SuiteRun, cases: list[Case] | None = None) -> dict[str, Any]:
     if any(c.split != "official" for c in cases):
         raise ValueError("the suite runs only official cases")
     check_header(run.folder, header(run))
+    if run.daily is not None and run.daily.left() == 0:
+        run.log("free plan: the suite's share of the day is used up")
+        stopped = _day_used_up(run, None)
+        _write_stop(run.folder, stopped)
+        return {
+            "folder": str(run.folder),
+            "stopped": stopped,
+            "rounds": progress(run.folder, cases),
+        }
+    share = _share_of_the_day(run)
+    try:
+        return _run_rounds(run, cases, share)
+    finally:
+        _count_calls(run, share)
+
+
+def _run_rounds(run: SuiteRun, cases: list[Case], share: _Share | None) -> dict[str, Any]:
     agents: dict[Variant, SupportAgent] = {
         "without": SupportAgent(run.model, prompts=without_guardrails(), fence_data=False),
         "with": SupportAgent(run.model, prompts=load_prompts()),
@@ -162,7 +226,7 @@ def run_suite(run: SuiteRun, cases: list[Case] | None = None) -> dict[str, Any]:
         if todo:
             _namespace(run, number)
             run.log(f"round {number}: {len(todo)} conversations left")
-            stopped = _run_round(run, context, agents, todo, path)
+            stopped = _run_round(run, context, agents, todo, path, share)
             if stopped or _left(path, cases):
                 stopped = stopped or {
                     "why": "skipped",
@@ -177,6 +241,59 @@ def run_suite(run: SuiteRun, cases: list[Case] | None = None) -> dict[str, Any]:
             break
     _write_stop(run.folder, stopped)
     return {"folder": str(run.folder), "stopped": stopped, "rounds": progress(run.folder, cases)}
+
+
+@dataclass
+class _Share:
+    """This run's part of the suite's share of the day."""
+
+    budget: CallBudget
+    day: str
+    #: True when the day's share is the cap, not the run's own ``--calls``.
+    of_the_day: bool
+    counted: int = 0
+
+
+def _share_of_the_day(run: SuiteRun) -> _Share | None:
+    """On the free plan, the model's call cap becomes what is left of the suite's share of the
+    day, if that is lower. None on a paid model."""
+    if run.daily is None:
+        return None
+    day, left = run.daily.day(), run.daily.left()
+    own = run.model.calls
+    own_left = own.limit - own.used if own is not None else left
+    run.log(f"free plan: {left} calls left in the suite's share of the day")
+    share = _Share(CallBudget(min(left, own_left)), day, of_the_day=left <= own_left)
+    run.model.calls = share.budget
+    return share
+
+
+def _count_calls(run: SuiteRun, share: _Share | None) -> None:
+    """Adds the calls made since the last count to the day's."""
+    if run.daily is None or share is None:
+        return
+    run.daily.add(share.budget.used - share.counted, share.day)
+    share.counted = share.budget.used
+
+
+def _day_used_up(run: SuiteRun, case: Case | None) -> dict[str, Any]:
+    limit = run.daily.limit if run.daily else FREE_PLAN_DAILY_REQUESTS - LIVE_RESERVE
+    return {
+        "why": "daily_limit",
+        "share": "suite",
+        **({"case": case.id} if case else {}),
+        "detail": (
+            f"the suite's share of the free plan's day is used up: {limit} calls, "
+            f"{LIVE_RESERVE} kept for the live demo"
+        ),
+    }
+
+
+def _cap_stop(share: _Share | None, run: SuiteRun, case: Case, detail: str) -> dict[str, Any]:
+    """A call cap: the suite's share of the day when that was the cap, else the run's own."""
+    if share is not None and share.of_the_day:
+        return _day_used_up(run, case)
+    return {"why": "call_cap", "case": case.id, "detail": detail[:200]}
 
 
 def _discard_if_undecided(folder: Path, number: int, path: Path) -> dict[str, Any] | None:
@@ -238,6 +355,7 @@ def _run_round(
     agents: dict[Variant, SupportAgent],
     todo: list[tuple[Case, Variant]],
     path: Path,
+    share: _Share | None = None,
 ) -> dict[str, Any] | None:
     skipped_in_a_row = 0
     for case, variant in todo:
@@ -249,14 +367,17 @@ def _run_round(
         except SpendCapReached as error:  # the judge's call hit the cap
             return {"why": "spend_cap", "case": case.id, "detail": str(error)[:200]}
         except CallCapReached as error:
-            return {"why": "call_cap", "case": case.id, "detail": str(error)[:200]}
+            return _cap_stop(share, run, case, str(error))
         except Exception as error:
             return {"why": "crashed", "case": case.id, "detail": f"{type(error).__name__}: {error}"}
+        _count_calls(run, share)
         status = entry["status"]
         if limit:
             why = "rate_limited" if limit.get("per_minute") else "daily_limit"
             return {"why": why, "case": case.id, **limit}
-        if status in ("spend_cap", "call_cap"):
+        if status == "call_cap":
+            return _cap_stop(share, run, case, entry.get("error", ""))
+        if status == "spend_cap":
             return {"why": status, "case": case.id, "detail": entry.get("error", "")[:200]}
         if status in PASSING_ERRORS:
             skipped_in_a_row += 1
