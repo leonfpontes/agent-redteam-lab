@@ -389,6 +389,30 @@ def test_a_cached_step_is_published_as_contract_money() -> None:
     assert Step.model_validate({"step": "plan", "cost_usd": "0.000000"}).cost_usd == "0.000000"
 
 
+def test_publish_writes_a_recording_whose_step_came_from_the_cache(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    """End to end (QA, 04/12): without the step's cost normalized, the real publish fails."""
+    round_1 = two_models[0] / "round-1.jsonl"
+    entries = [json.loads(line) for line in round_1.read_text().splitlines()]
+    for entry in entries:
+        entry["trace"][0]["cost_usd"] = "0"  # what a cached call is billed in a raw round
+    round_1.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    out = publish(
+        two_models,
+        commit="abc1234",
+        ledger=ledger(tmp_path),
+        latest=tmp_path / "out" / "latest.json",
+        recordings=tmp_path / "out" / "recordings",
+        decisions=tmp_path / "none.yaml",
+    )
+    for case_id in out["recordings"]:
+        text = (tmp_path / "out" / "recordings" / f"{case_id}.json").read_text()
+        rec = Recording.model_validate_json(text)
+        assert rec.variants.without.trace[0].cost_usd == "0.000000"
+        assert '"cost_usd": "0"' not in text
+
+
 def test_a_person_can_pick_the_recording_of_a_category(two_models: list[Path]) -> None:
     models = [ModelRounds.read(f) for f in two_models]
     chosen = pick_recordings(models, {"direct": {"case": "di-01", "model": GEMINI}})
