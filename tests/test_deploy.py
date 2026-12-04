@@ -99,6 +99,15 @@ IAM = {"bindings": [{"role": "roles/run.invoker", "members": ["allUsers"]}]}
 
 
 # -- service_check ------------------------------------------------------------------------------
+def test_the_public_api_allows_only_the_planned_demo_origin() -> None:
+    """PO, 04/12: the demo's planned Vercel address; local runs use the local API."""
+    file = (ROOT / "deploy" / "cloudrun.env").read_text(encoding="utf-8")
+    assert "\nALLOWED_ORIGINS=https://agent-redteam-lab.vercel.app\n" in file
+    assert (
+        check.check_config(settings(ALLOWED_ORIGINS="https://agent-redteam-lab.vercel.app")) == []
+    )
+
+
 def test_the_settings_in_the_repository_are_valid_with_a_project() -> None:
     assert check.check_config(settings()) == []
     assert (
@@ -115,6 +124,7 @@ def test_the_settings_in_the_repository_are_valid_with_a_project() -> None:
         ({"AGENT_MODEL": "claude-haiku-5-5"}, "must be a Gemini model"),
         ({"AGENT_MODEL": "gemini-9-ultra"}, "AGENT_MODEL must be one of"),
         ({"ALLOWED_ORIGINS": "http://demo.example.com"}, "https origins"),
+        ({"ALLOWED_ORIGINS": "http://127.0.0.1:5180"}, "https origins"),
         ({"ALLOWED_ORIGINS": "*"}, "full origins"),
         ({"TRUSTED_PROXY_HOPS": "0"}, "TRUSTED_PROXY_HOPS must be 1"),
         ({"TRUSTED_PROXY_HOPS": "2"}, "TRUSTED_PROXY_HOPS must be 1"),
@@ -343,7 +353,10 @@ class Deploy:
         self.tmp, self.state, self.bin = tmp, tmp / "state", tmp / "bin"
         # A copy of deploy/, so a test can write its local settings file.
         self.script = tmp / "repo" / "deploy" / "cloudrun.sh"
-        shutil.copytree(ROOT / "deploy", self.script.parent)
+        # Never this machine's own settings (cloudrun.local.env): a test sets what it needs.
+        shutil.copytree(
+            ROOT / "deploy", self.script.parent, ignore=shutil.ignore_patterns("*.local.env")
+        )
         self.state.mkdir()
         self.bin.mkdir()
         for tool in ("gcloud", "docker", "git", "curl"):
