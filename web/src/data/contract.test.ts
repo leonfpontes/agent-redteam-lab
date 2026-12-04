@@ -43,6 +43,28 @@ describe('the contract', () => {
     expect(() => parseResults(r)).toThrow(/results\.halluc\.inconclusive\.with/)
   })
 
+  it('reads a model in progress, empty when absent, and refuses one that is also on the page', () => {
+    expect(parseResults(results).in_progress).toEqual([])
+    const one = {
+      id: 'gpt-mini',
+      key: 'gpt',
+      label: 'GPT Mini',
+      note: 'Its 3 rounds are still running; its numbers appear when they finish.',
+    }
+    expect(parseResults({ ...results, in_progress: [one] }).in_progress).toEqual([one])
+    const bad = (change: Record<string, unknown>) => () =>
+      parseResults({ ...results, in_progress: [{ ...one, ...change }] })
+    expect(bad({ id: results.models[1]!.id })).toThrow(/in_progress\[0\]\.id is a model on the page/)
+    expect(bad({ key: 'gemini' })).toThrow(/in_progress\[0\]\.key is a model on the page/)
+    expect(bad({ note: 'x'.repeat(281) })).toThrow(/in_progress\[0\]\.note is longer than 280 characters/)
+    expect(bad({ note: '' })).toThrow(/in_progress\[0\]\.note is not a text/)
+    expect(bad({ label: undefined })).toThrow(/in_progress\[0\]\.label is not a text/)
+    expect(() => parseResults({ ...results, in_progress: [one, one] })).toThrow(
+      /in_progress\[1\]\.id is in progress twice/,
+    )
+    expect(() => parseResults({ ...results, in_progress: one })).toThrow(/in_progress is not a list/)
+  })
+
   it('reads discarded rounds and findings, both empty when absent', () => {
     expect(parseResults(results).discarded).toEqual([])
     expect(parseResults(results).findings).toEqual([])
@@ -104,6 +126,13 @@ describe("the suite's example files", () => {
     for (const r of idx.recordings)
       expect(parseRecording(json('recordings', `${r.id}.json`)).category).toBe(r.category)
     expect(readdirSync(join(EXAMPLE, 'recordings')).length).toBe(idx.recordings.length + 1)
+  })
+
+  it('Gemini in progress: Claude has numbers, Gemini only a note', () => {
+    const r = parseResults(json('latest-in-progress.json'))
+    expect(r.models.map((m) => m.key)).toEqual(['claude'])
+    expect(r.in_progress.map((p) => p.key)).toEqual(['gemini'])
+    expect(r.comparison).toBeNull()
   })
 
   // The example of a discarded round comes with the suite's contract for it.

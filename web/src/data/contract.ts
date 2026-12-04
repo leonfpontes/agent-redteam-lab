@@ -72,6 +72,19 @@ export interface Discarded {
   reason: string
 }
 
+/**
+ * A model whose suite is still running (contract: in_progress[]): it has no number yet, so it is never
+ * in models[]. Its entry leaves the file on its own when all its rounds are done.
+ */
+export interface InProgress {
+  id: string
+  /** what its tab will say, in the URL and on screen */
+  key: string
+  label: string
+  /** one plain sentence */
+  note: string
+}
+
 /** A sentence a person wants read next to the numbers (contract: findings[]). */
 export interface Finding {
   /** a models[].id; null shows it on every model's tab */
@@ -101,6 +114,8 @@ export interface Results {
   discarded: Discarded[]
   /** in screen order (empty when none) */
   findings: Finding[]
+  /** models still running, with no number (empty when none) */
+  in_progress: InProgress[]
 }
 
 export interface RecordingRef {
@@ -364,7 +379,28 @@ export function parseResults(raw: unknown): Results {
       o.findings == null
         ? []
         : arr(o.findings, 'findings').map((f, i) => finding(f, `findings[${i}]`, models)),
+    in_progress:
+      o.in_progress == null
+        ? []
+        : arr(o.in_progress, 'in_progress').map((p, i, all) =>
+            inProgress(p, `in_progress[${i}]`, models, all.slice(0, i)),
+          ),
   }
+}
+
+/** `before`: the entries listed before this one, to find the same model twice. */
+function inProgress(v: unknown, field: string, models: ModelResult[], before: unknown[]): InProgress {
+  const o = obj(v, field)
+  const id = str(o.id, `${field}.id`)
+  const key = str(o.key, `${field}.key`)
+  // A model with numbers is a tab already: the same id or key here would show it twice.
+  if (models.some((m) => m.id === id || m.key === id))
+    throw new ContractError(`${field}.id`, 'is a model on the page')
+  if (models.some((m) => m.id === key || m.key === key))
+    throw new ContractError(`${field}.key`, 'is a model on the page')
+  if (before.some((p) => isObj(p) && p.id === id))
+    throw new ContractError(`${field}.id`, 'is in progress twice')
+  return { id, key, label: str(o.label, `${field}.label`), note: sentence(o.note, `${field}.note`) }
 }
 
 /** One plain sentence of the contract: a text of up to 280 characters. */

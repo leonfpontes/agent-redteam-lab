@@ -1530,6 +1530,29 @@ footer.site .legal {
   width: 12px;
   height: 12px;
 }
+/* A model still running (in_progress[]): named next to the tabs, with no number. Dashed: not a tab. */
+.badge.in-progress {
+  border-style: dashed;
+  border-color: var(--muted-foreground);
+  color: var(--foreground);
+  background: var(--background);
+}
+.badge.in-progress svg {
+  width: 12px;
+  height: 12px;
+}
+.in-progress-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  max-width: 72ch;
+}
+.in-progress-note b {
+  color: var(--foreground);
+  font-weight: 600;
+}
 .sb-table tr.cmp-h td {
   padding: 16px 12px 6px;
   border-top: 2px solid var(--border);

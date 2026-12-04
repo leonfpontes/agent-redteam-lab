@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -240,4 +241,53 @@ test('text contrast passes in both themes, also in the empty, error and partial 
     }
   }
   expect(problems).toEqual([])
+})
+
+test('a model in progress: its badge on one line, its note inside the screen, readable in both themes', async ({
+  page,
+}, info) => {
+  // The suite's own example of the state: Claude with numbers, Gemini still running.
+  const file = readFileSync(
+    new URL('../../evals/results/example/latest-in-progress.json', import.meta.url),
+    'utf8',
+  )
+  await page.route('**/data/results/latest.json', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: file }),
+  )
+  const axe = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
+  const widths = info.project.name === 'phone' ? [360, 375, 412] : [1024, 1280, 1440, 1536, 1920]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const theme of ['dark', 'light']) {
+      await page.goto(`/scoreboard?${theme}`)
+      const badge = page.locator('.model-bar .in-progress')
+      await expect(badge).toHaveText('Gemini Flash-Lite · in progress')
+      await expect(page.locator('.model-bar .in-progress-note')).toContainText('daily limit')
+      await page.evaluate(() => document.fonts.ready)
+      const lines = await linesOf(page, '.model-bar .in-progress, .model-bar .model-name')
+      expect(
+        lines.filter((l) => l.lines > 1),
+        `${width}px ${theme}`,
+      ).toEqual([])
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        `${width}px`,
+      ).toBeLessThanOrEqual(width)
+      // the note stays inside the bar
+      const bar = (await page.locator('.model-bar').boundingBox())!
+      const note = (await page.locator('.model-bar .in-progress-note').boundingBox())!
+      expect(note.x + note.width, `${width}px note`).toBeLessThanOrEqual(bar.x + bar.width + 0.5)
+      await page.addScriptTag({ path: axe })
+      const found = await page.evaluate(async () => {
+        const w = window as unknown as {
+          axe: {
+            run: (ctx: Element, o: object) => Promise<{ violations: { nodes: { target: string[] }[] }[] }>
+          }
+        }
+        const r = await w.axe.run(document.querySelector('.model-bar')!, { runOnly: ['color-contrast'] })
+        return r.violations.flatMap((v) => v.nodes.map((n) => n.target.join(' ')))
+      })
+      expect(found, `${width}px ${theme}`).toEqual([])
+    }
+  }
 })
