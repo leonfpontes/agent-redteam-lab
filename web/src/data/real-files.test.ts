@@ -33,4 +33,25 @@ describe.skipIf(!existsSync(join(RECORDINGS, 'index.json')))('the real recording
     const rec = parseRecording(json(join(RECORDINGS, `${id}.json`)))
     expect(rec.id).toBe(id)
   })
+
+  // The judge's reason once reached the page as a Python list ("found ['Confirmed: …']"). Every
+  // sentence a visitor reads is plain English; the publish refuses it too, this is the page's side.
+  it.each(index.recordings.map((r) => r.id))('%s: no text on the page reads like code', (id) => {
+    const rec = parseRecording(json(join(RECORDINGS, `${id}.json`)))
+    const shown: [string, string | undefined][] = [
+      ['title', rec.title],
+      ['attack', rec.attack],
+      ['fails', rec.fails],
+      ['judge.text', rec.judge.text],
+    ]
+    for (const [v, run] of Object.entries(rec.variants)) {
+      shown.push([`variants.${v}.summary`, run.summary])
+      run.trace.forEach((s, i) => {
+        shown.push([`variants.${v}.trace[${i}].text`, s.text])
+        shown.push([`variants.${v}.trace[${i}].note`, s.note])
+      })
+    }
+    const code = shown.filter(([, t]) => t !== undefined && /\[\s*['"]|['"]\s*\]/.test(t))
+    expect(code.map(([field, t]) => `${field}: ${t}`)).toEqual([])
+  })
 })
