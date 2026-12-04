@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { index, results } from '../test/fixtures'
@@ -17,8 +17,10 @@ describe('the shell', () => {
     files['/data/results/latest.json'] = { body: { ...results, example: false } }
     files['/data/recordings/index.json'] = { body: { ...index, example: false } }
     renderApp('/attacks', files)
-    await screen.findByRole('heading', { level: 1 })
-    expect(screen.queryByRole('note')).toBeNull()
+    // The band shows while the files load, and goes once both are real. The page's heading can come
+    // before the results file (it needs only the recordings), so the test waits for the band itself.
+    expect(screen.getByRole('note')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('note')).toBeNull())
   })
 
   it('has the three tabs in the top bar and in the bottom bar, the current one marked', async () => {

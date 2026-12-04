@@ -54,6 +54,50 @@ test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', as
   }
 })
 
+test('the cost table: one line per cell, columns apart and no sideways scroll, from 761 to 1920 and on a phone', async ({
+  page,
+}, info) => {
+  // At 1280 px its numbers once touched ("291400,076") and "6.82 min" broke in two.
+  const phone = info.project.name === 'phone'
+  // 761 to 900: two columns just above a phone, the narrowest cards on a computer (bug uUYfh266)
+  const widths = phone ? [360, 375, 412] : [761, 764, 768, 800, 900, 1024, 1280, 1366, 1440, 1536, 1920]
+  // The real round's numbers (Claude Haiku, 04/12), wider than the example's: "6.82 min", "400,076".
+  const real = { usd: '0.060285', calls: 291, input_tokens: 356158, output_tokens: 43918, minutes: 6.82 }
+  await page.route('**/data/results/latest.json', async (r) => {
+    const res = (await (await r.fetch()).json()) as { models: { cost_per_round: object }[] }
+    for (const m of res.models) m.cost_per_round = { without: real, with: real }
+    await r.fulfill({ json: res })
+  })
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/scoreboard')
+    await page.locator('table.cost').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const cells = await linesOf(page, 'table.cost td, table.cost thead th')
+    expect(
+      cells.filter((c) => c.lines > 1),
+      `${width}px`,
+    ).toEqual([])
+    const m = await page.evaluate(() => {
+      const tab = document.querySelector('table.cost')!
+      let gap = Infinity
+      for (const row of tab.querySelectorAll('tr')) {
+        const boxes = [...row.children].map((c) => {
+          const r = document.createRange()
+          r.selectNodeContents(c)
+          return r.getBoundingClientRect()
+        })
+        for (let i = 1; i < boxes.length; i++) gap = Math.min(gap, boxes[i]!.left - boxes[i - 1]!.right)
+      }
+      const wrap = tab.parentElement!
+      return { gap, scroll: wrap.scrollWidth, width: wrap.clientWidth }
+    })
+    // a card under 380 px sets its columns 8 px apart, a wider one 12 px
+    expect(m.gap, `${width}px: space between columns`).toBeGreaterThanOrEqual(m.width < 380 ? 8 : 12)
+    expect(m.scroll, `${width}px: the table scrolls sideways`).toBeLessThanOrEqual(m.width)
+  }
+})
+
 test('no page scrolls sideways', async ({ page }) => {
   // Live with the API answering, so the starters show (the longest texts on the page).
   await page.route('**/v1/quota', (r) =>
