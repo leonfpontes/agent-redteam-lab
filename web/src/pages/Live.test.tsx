@@ -393,14 +393,67 @@ describe('Live', () => {
     })
   })
 
-  it.each([
+  // Quotas the API never sends: the page once froze drawing a million meter cells (bug fIwqXgiy).
+  const impossible: [string, Record<string, number>][] = [
+    ['a limit of a million', { limit: 1_000_000, remaining: 1_000_000 }],
+    ['a limit of 1e10', { limit: 1e10, remaining: 1 }],
+    ['fractions', { limit: 2.5, remaining: 1.5 }],
+    ['a negative remaining', { limit: 5, remaining: -1 }],
+    ['more left than the limit', { limit: 5, remaining: 9 }],
+  ]
+
+  it.each<[string, Answer]>([
     ["the host's 403 page", { status: 403, raw: '<html>Service paused</html>' }],
     ['JSON that is not a quota', { body: { detail: 'x' } }],
+    ...impossible.map(([name, q]): [string, Answer] => [
+      name,
+      { body: { ...q, resets_at: '2030-01-01T08:00:00Z', live: true } },
+    ]),
   ])('on arrival, %s from /v1/quota is live mode down', async (_, answer) => {
-    renderApp('/live', files({ '/v1/quota': answer as Answer }))
+    renderApp('/live', files({ '/v1/quota': answer }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Live mode is not available right now')
     expect(screen.queryByText(/could not answer/)).toBeNull()
   })
+
+  it.each(impossible)('after Send, a reply with %s in its quota is live mode down', async (_, q) => {
+    const { user } = renderApp(
+      '/live',
+      files({
+        'POST /v1/chat': {
+          body: {
+            reply: 'Hi.',
+            steps: [],
+            trace_id: null,
+            quota: { ...q, resets_at: '2030-01-01T08:00:00Z' },
+          },
+        },
+      }),
+    )
+    await send(user, 'Refund it all')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Live mode is not available right now')
+    expect(screen.queryByText('Hi.')).toBeNull()
+  })
+
+  it.each([
+    [5, 4, 5, 1],
+    [20, 15, 20, 5],
+    [100, 75, 20, 5],
+    [1000, 1000, 20, 0],
+    [1000, 0, 20, 20],
+  ])(
+    'a limit of %i with %i left draws %i cells, %i used, and the numbers as they are',
+    async (limit, remaining, cells, used) => {
+      const { container } = renderApp(
+        '/live',
+        files({ '/v1/quota': { body: { limit, remaining, resets_at: '2030-01-01T08:00:00Z', live: true } } }),
+      )
+      expect(
+        await screen.findByRole('img', { name: `${remaining} of ${limit} messages left` }),
+      ).toBeInTheDocument()
+      expect(container.querySelectorAll('.meter i')).toHaveLength(cells)
+      expect(container.querySelectorAll('.meter i.used')).toHaveLength(used)
+    },
+  )
 
   it('no reply in 30 s says so, and the field stays on', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })

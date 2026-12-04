@@ -67,6 +67,25 @@ async function withTimeout(input: string, init: RequestInit, fetchImpl: typeof f
   }
 }
 
+/**
+ * The most messages a day a quota the page shows can have. The API sends 5; a value past this (or
+ * not a whole number, or more left than the limit) is not its answer, and live mode is down.
+ */
+export const QUOTA_MAX = 1000
+
+/** A quota the page can draw: whole numbers, 0 ≤ remaining ≤ limit ≤ QUOTA_MAX. */
+export function isQuota(q: unknown): q is Quota {
+  if (typeof q !== 'object' || q === null || Array.isArray(q)) return false
+  const { limit, remaining } = q as Partial<Quota>
+  return (
+    Number.isInteger(limit) &&
+    Number.isInteger(remaining) &&
+    (remaining as number) >= 0 &&
+    (remaining as number) <= (limit as number) &&
+    (limit as number) <= QUOTA_MAX
+  )
+}
+
 const RESETS = () => new Date(Date.now() + 6 * 3600_000 + 12 * 60_000).toISOString()
 
 export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota | null> {
@@ -103,8 +122,8 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
       fetchImpl,
     )
     if (!res.ok) return null
-    const q = (await res.json()) as Quota
-    return typeof q.limit === 'number' && typeof q.remaining === 'number' ? q : null
+    const q: unknown = await res.json()
+    return isQuota(q) ? q : null
   } catch {
     return null
   }
@@ -116,17 +135,13 @@ export async function getQuota(fetchImpl: typeof fetch = fetch): Promise<Quota |
  */
 function isReply(b: object): b is ChatReply {
   const r = b as Partial<ChatReply>
-  const q = r.quota as Partial<Quota> | null | undefined
   return (
     typeof r.reply === 'string' &&
     // drawn as text in the trace's header: an object there broke the page
     (r.trace_id === undefined || r.trace_id === null || typeof r.trace_id === 'string') &&
     Array.isArray(r.steps) &&
     r.steps.every(isStep) &&
-    typeof q === 'object' &&
-    q !== null &&
-    typeof q.limit === 'number' &&
-    typeof q.remaining === 'number'
+    isQuota(r.quota)
   )
 }
 

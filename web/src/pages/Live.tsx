@@ -341,10 +341,16 @@ export function Live() {
   )
 }
 
+/** The most cells the quota meter draws. */
+const METER_CELLS = 20
+
 function QuotaMeter({ quota, checking }: { quota: Quota | null; checking: boolean }) {
   if (checking) return <Skeleton className="h-10 w-full" />
   if (!quota) return null
-  const used = quota.limit - quota.remaining
+  // One cell a message up to METER_CELLS; past that each cell is a share of the day, so a high
+  // limit never draws thousands of cells (the tab froze at a limit of 1,000,000).
+  const cells = Math.min(quota.limit, METER_CELLS)
+  const used = Math.round(((quota.limit - quota.remaining) / Math.max(quota.limit, 1)) * cells)
   return (
     <div className="quota">
       <div className="q-l">
@@ -360,9 +366,9 @@ function QuotaMeter({ quota, checking }: { quota: Quota | null; checking: boolea
         className="meter"
         role="img"
         aria-label={`${quota.remaining} of ${quota.limit} messages left`}
-        style={{ gridTemplateColumns: `repeat(${quota.limit}, 1fr)` }}
+        style={{ gridTemplateColumns: `repeat(${Math.max(cells, 1)}, 1fr)` }}
       >
-        {Array.from({ length: quota.limit }, (_, i) => (
+        {Array.from({ length: cells }, (_, i) => (
           <i key={i} className={i < used ? 'used' : ''} />
         ))}
       </div>
