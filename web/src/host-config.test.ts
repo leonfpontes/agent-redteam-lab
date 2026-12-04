@@ -9,15 +9,24 @@ import { describe, expect, it } from 'vitest'
 import { pageOf, type Page } from './lib/router'
 
 interface HostConfig {
+  installCommand: string
   buildCommand: string
   outputDirectory: string
   rewrites: { source: string; destination: string }[]
 }
 
-const config = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'vercel.json'), 'utf8')) as HostConfig
+const read = (name: string) => readFileSync(join(import.meta.dirname, '..', name), 'utf8')
+const config = JSON.parse(read('vercel.json')) as HostConfig
 const PAGES: Page[] = ['attacks', 'scoreboard', 'live']
 
 describe('vercel.json', () => {
+  // The host's own pnpm refuses this lockfile, and corepack only reads the repository's root.
+  it('installs and builds with the pnpm of package.json', () => {
+    const { packageManager } = JSON.parse(read('package.json')) as { packageManager: string }
+    expect(config.installCommand).toBe(`npx --yes ${packageManager} install --frozen-lockfile`)
+    expect(config.buildCommand.startsWith(`npx --yes ${packageManager} build && `)).toBe(true)
+  })
+
   it('rewrites only the router pages, each to the app', () => {
     for (const { source, destination } of config.rewrites) {
       expect(source).not.toMatch(/[(*:]/)
