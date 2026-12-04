@@ -299,6 +299,28 @@ def test_cors_only_for_the_allowed_origin() -> None:
     assert preflight.status_code == 200
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://agent-redteam-lab-abc123-team.vercel.app",
+        "https://agent-redteam-lab.vercel.app.evil.example.net",
+        "http://agent-redteam-lab.vercel.app",
+        "http://127.0.0.1:5180",
+        "null",
+    ],
+)
+def test_an_origin_outside_the_list_gets_no_cors(origin: str) -> None:
+    """The deploy's list (PO, 04/12): a preview, a look-alike or a local page is refused."""
+    c = client(Scripted(), allowed_origins=("https://agent-redteam-lab.vercel.app",))
+    assert "access-control-allow-origin" not in chat(c, headers={"Origin": origin}).headers
+    preflight = c.options(
+        "/v1/chat",
+        headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+    )
+    assert preflight.status_code == 400
+    assert "access-control-allow-origin" not in preflight.headers
+
+
 def test_no_cors_headers_without_allowed_origins() -> None:
     response = chat(client(Scripted()), headers={"Origin": "https://demo.example.com"})
     assert "access-control-allow-origin" not in response.headers

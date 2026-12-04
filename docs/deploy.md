@@ -46,8 +46,14 @@ Then write `deploy/cloudrun.local.env`, which git ignores. Both settings files a
 PROJECT_ID=your-project-id
 # Who saw the US$ 1 alert in the billing console, and when. The deploy refuses to run without it.
 BUDGET_CONFIRMED="2026-12-04, the account owner"
-ALLOWED_ORIGINS=https://your-demo.vercel.app
 ```
+
+`ALLOWED_ORIGINS` is in `deploy/cloudrun.env`: the demo's planned address,
+`https://agent-redteam-lab.vercel.app`, and nothing else. Any other origin (a Vercel preview, a
+look-alike, a local page) gets no CORS headers. Local runs call the local API, whose
+`ALLOWED_ORIGINS` can be `http://127.0.0.1:<port>`; the public one takes https only. If Vercel
+gives the demo another address, B4 changes the setting and deploys again before the demo opens
+to the public.
 
 ## Deploy
 

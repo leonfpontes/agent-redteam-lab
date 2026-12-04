@@ -252,8 +252,9 @@ class Discarded(_Strict):
     """A round that ran and isn't counted: more than 5% of its conversations had no clean verdict.
     Its numbers are in no rate and no cost of the scoreboard; it runs again."""
 
-    #: The model's id (in ``models``) and version, as the provider named it.
-    model: str
+    #: The model's id and version, as the provider named it. The id is a ``models[].id``, or the
+    #: id of a model with no round that counts yet (then it has no ``models`` entry).
+    model: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]*$")]
     version: str
     round: Positive
     #: When its last conversation ended.
@@ -318,9 +319,8 @@ class Results(_Strict):
             for f in self.findings
         ):
             raise ValueError("a finding names a model on this page")
-        ids = {m.id for m in self.models}
-        if any(d.model not in ids for d in self.discarded):
-            raise ValueError("a discarded round names a model on this page")
+        # A discarded round may name a model that isn't in ``models``: one with no round that
+        # counts yet (its only round was discarded). Its alert shows anyway (design, 04/12).
         return self
 
 
