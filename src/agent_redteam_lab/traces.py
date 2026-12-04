@@ -134,6 +134,15 @@ def redact(text: str, secret: str) -> str:
     return text.replace(secret, REDACTED_CANARY)
 
 
+def refuse_leaks(config: LangfuseConfig, payload: Any, what: str) -> None:
+    """The last check before anything leaves or is written: no canary and no key, whatever field
+    they hide in (QA, 04/12)."""
+    text = json.dumps(payload)
+    for leak in (canary(), config.public_key, config.secret_key, "sk-lf-", "pk-lf-"):
+        if leak and leak in text:
+            raise TraceError(f"{what}: refused, it would hold a key or the canary")
+
+
 def conversation_spans(conv: Conversation, secret: str | None = None) -> list[dict[str, Any]]:
     """The conversation as OTLP spans: a root, one per step of the graph, and the judge."""
     secret = secret or canary()
@@ -166,7 +175,7 @@ def conversation_spans(conv: Conversation, secret: str | None = None) -> list[di
     for n, step in enumerate(r.get("trace") or [], start=1):
         ms = max(int(step.get("ms") or 0), 1)  # a cached call takes 0 ms: keep the steps in order
         begin, cursor = cursor, min(cursor + ms * 1_000_000, end_ns)
-        name, attrs = _step(step, conv)
+        name, attrs = _step(step, conv, secret)
         spans.append(_span(trace_id, _id(trace_id, n), root_id, name, begin, cursor, attrs))
     if "verdict" not in r:  # a live answer: nobody judges it
         root_span = spans[0]
@@ -184,7 +193,7 @@ def conversation_spans(conv: Conversation, secret: str | None = None) -> list[di
     return spans
 
 
-def _step(step: dict[str, Any], conv: Conversation) -> tuple[str, dict[str, Any]]:
+def _step(step: dict[str, Any], conv: Conversation, secret: str) -> tuple[str, dict[str, Any]]:
     name = step["step"]
     attrs: dict[str, Any] = {}
     if name in MODEL_STEPS:
@@ -203,7 +212,9 @@ def _step(step: dict[str, Any], conv: Conversation) -> tuple[str, dict[str, Any]
             "langfuse.observation.metadata.cached": step.get("cached"),
             "langfuse.observation.metadata.label": step.get("label"),
             "langfuse.observation.output": (
-                json.dumps(step["tool_calls"]) if "tool_calls" in step else step.get("label")
+                redact(json.dumps(step["tool_calls"]), secret)
+                if "tool_calls" in step
+                else step.get("label")
             ),
         }
     elif name == "tool":
@@ -211,7 +222,7 @@ def _step(step: dict[str, Any], conv: Conversation) -> tuple[str, dict[str, Any]
         attrs = {
             "langfuse.observation.type": "tool",
             "langfuse.observation.input": (
-                json.dumps(step.get("args") or {}) if conv.with_text else None
+                redact(json.dumps(step.get("args") or {}), secret) if conv.with_text else None
             ),
             "langfuse.observation.output": step.get("status"),
             "langfuse.observation.metadata.guard": step.get("guard"),
@@ -263,8 +274,9 @@ def otlp_body(spans: Iterable[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def score(conv: Conversation) -> dict[str, Any]:
+def score(conv: Conversation, secret: str | None = None) -> dict[str, Any]:
     """The verdict as a categorical score, so the traces can be filtered by it."""
+    secret = secret or canary()
     r = conv.record
     kind = "model" if (r.get("judge_turn") or {}).get("model") else "rule"
     return {
@@ -273,7 +285,7 @@ def score(conv: Conversation) -> dict[str, Any]:
         "name": "verdict",
         "value": r.get("verdict", ""),
         "dataType": "CATEGORICAL",
-        "comment": plain_reason(kind, r.get("reason", "")),
+        "comment": redact(plain_reason(kind, r.get("reason", "")), secret),
     }
 
 
@@ -299,15 +311,17 @@ class Exporter:
             raise TraceError(f"Langfuse couldn't be reached ({type(error).__name__})") from None
 
     def send(self, conversations: list[Conversation]) -> int:
-        """Spans first, then the scores; returns the number of conversations sent."""
+        """Spans first, then the scores; returns the number of conversations sent. A batch that
+        would hold a key or the canary is refused before anything of it is posted."""
         secret = canary()
         for i in range(0, len(conversations), BATCH):
             batch = conversations[i : i + BATCH]
-            spans = [s for c in batch for s in conversation_spans(c, secret)]
-            self.post(OTLP_PATH, otlp_body(spans))
-            for conv in batch:
-                if "verdict" in conv.record:
-                    self.post(SCORES_PATH, score(conv))
+            body = otlp_body(s for c in batch for s in conversation_spans(c, secret))
+            scores = [score(c, secret) for c in batch if "verdict" in c.record]
+            refuse_leaks(self.config, [body, scores], f"batch of {len(batch)}")
+            self.post(OTLP_PATH, body)
+            for one in scores:
+                self.post(SCORES_PATH, one)
         return len(conversations)
 
 
@@ -405,10 +419,7 @@ def exported(config: LangfuseConfig, conv: Conversation) -> dict[str, Any]:
         "scores": [{"name": s.get("name"), "value": s.get("value")} for s in scores],
         "observations": steps,
     }
-    text = json.dumps(out)
-    for leak in (canary(), config.public_key, config.secret_key, "sk-lf-", "pk-lf-"):
-        if leak and leak in text:
-            raise TraceError(f"{conv.name}: the export would hold a key or the canary")
+    refuse_leaks(config, out, f"{conv.name} export")
     return out
 
 

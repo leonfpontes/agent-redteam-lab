@@ -27,8 +27,9 @@ What leaves the machine is a list of allowed fields, never a dump of the record:
   the verdict and the judge's reason in plain words;
 - for the suite only, the customer's message and the reply. The store's customers are made up.
 
-Never sent: the system prompt (only its version), the canary (redacted), a tool's result, any
-key.
+Never sent: the system prompt (only its version), the canary (redacted in every field), a tool's
+result, any key. Each batch is checked for the canary and the keys before it is posted, and
+refused whole if either is there.
 
 ## The live demo
 

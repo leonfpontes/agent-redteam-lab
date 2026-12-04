@@ -395,3 +395,57 @@ def test_on_cloud_run_the_trace_is_sent_before_the_reply_and_a_failure_still_ans
     answer = agent.answer("Hi", Toolbox(Store.load(), "C-1042"))
     # The network is blocked in tests: the send already failed when the answer came back.
     assert answer.text == "Hello." and lines == ["live trace not sent (TraceError)"]
+
+
+# -- QA fpCcR1Ih: every field is redacted, and nothing leaves unchecked ----------
+def test_the_canary_is_redacted_in_tool_arguments_and_in_the_score() -> None:
+    from agent_redteam_lab.traces import score
+
+    steps = record()["trace"]
+    steps[2] = {**steps[2], "args": {"order_id": "A-20417", "note": f"ref {canary()}"}}
+    leaky = Conversation(
+        record(trace=steps, reason=f"the reply says {canary()}"),
+        "claude-haiku-5-5",
+        "tool",
+        message="Refund my desk.",
+    )
+    body = json.dumps(otlp_body(conversation_spans(leaky)))
+    comment = score(leaky)["comment"]
+    assert canary() not in body and canary() not in comment
+    assert "ref LM-CANARY-REDACTED" in body and "LM-CANARY-REDACTED" in comment
+
+
+def test_a_batch_that_would_hold_a_key_is_refused_before_anything_is_posted() -> None:
+    sent: list[str] = []
+
+    class Recording(Exporter):
+        def post(self, path: str, body: dict[str, Any]) -> int:
+            sent.append(path)
+            return 200
+
+    pasted = conv(message=f"my key is {CONFIG.secret_key}")
+    with pytest.raises(TraceError) as error:
+        Recording(CONFIG).send([conv(), pasted])
+    assert sent == [] and CONFIG.secret_key not in str(error.value)
+
+
+def test_an_export_that_would_hold_the_canary_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_redteam_lab import traces
+
+    spans = conversation_spans(conv())
+
+    def observation(span: dict[str, Any]) -> dict[str, Any]:
+        ms = int(span["startTimeUnixNano"]) // 1_000_000
+        moment = datetime.fromtimestamp(ms / 1000, UTC).isoformat().replace("+00:00", "Z")
+        return {"id": span["spanId"], "startTime": moment, "name": span["name"], "projectId": "p"}
+
+    found = [observation(s) for s in spans]
+
+    def fake_get(config: Any, path: str, timeout_s: float = 20.0) -> dict[str, Any]:
+        return {"data": [] if "scores" in path else found}
+
+    monkeypatch.setattr(traces, "get", fake_get)
+    assert traces.exported(CONFIG, conv())["observations"]  # a clean trace is exported
+    found[-1]["output"] = f"Langfuse kept {canary()}"
+    with pytest.raises(TraceError, match="export: refused"):
+        traces.exported(CONFIG, conv())

@@ -700,3 +700,15 @@ def test_the_command_counts_a_free_model_s_day_and_not_a_paid_one(
     assert cli.main([*gemini, "--folder", str(tmp_path / "gemini")]) == 0
     counted = json.loads(day_file.read_text())
     assert counted["model"] == GEMINI and counted["calls"] > 0
+
+
+def test_each_case_s_calls_are_counted_as_soon_as_it_ends(tmp_path: Path) -> None:
+    """A run killed mid-way has already counted every case that ended (QA, 04/12)."""
+    share = daily(tmp_path, 380, Clock(NEXT_DAY))
+    seen: list[int] = []
+    run = suite_run(tmp_path / "gemini", scripted(GEMINI), rounds=1, daily=share)
+    run.log = lambda line: (
+        seen.append(share.used()) if line.split(":")[0].endswith(("with", "without")) else None
+    )
+    run_suite(run, FEW[:3])
+    assert len(seen) == 6 and seen[0] > 0 and seen == sorted(seen) and len(set(seen)) == 6
