@@ -232,14 +232,21 @@ def test_the_example_shows_a_discarded_round_waiting_for_its_rerun() -> None:
     ("change", "message"),
     [
         ({"inconclusive_share": 0.05}, "only above 5%"),
-        ({"model": "gpt-5"}, "names a model on this page"),
+        ({"model": "Gemini Flash-Lite"}, "should match pattern"),
         ({"reason": "x" * 281}, "at most 280"),
     ],
 )
-def test_a_discarded_round_is_above_5_percent_for_a_model_on_the_page(
+def test_a_discarded_round_is_above_5_percent_and_names_a_model_id(
     change: dict[str, Any], message: str
 ) -> None:
     data = load(EXAMPLE / "latest-discarded.json")
     data["discarded"][0].update(change)
     with pytest.raises(ValidationError, match=message):
         Results.model_validate(data)
+
+
+def test_a_discarded_round_may_name_a_model_with_no_counted_round_yet() -> None:
+    """Its only round was discarded, so it has no ``models`` entry; the alert still shows."""
+    data = load(EXAMPLE / "latest-discarded.json")
+    data["discarded"][0]["model"] = "gemini-3.8-flash"
+    assert Results.model_validate(data).discarded[0].model == "gemini-3.8-flash"

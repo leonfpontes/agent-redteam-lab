@@ -113,6 +113,11 @@ class ModelRounds:
     #: Why the last run stopped (``stopped.json``), or None when it ran to the end.
     stopped: dict[str, Any] | None = None
 
+    @property
+    def counted(self) -> bool:
+        """It has a round that counts: else it is only in ``discarded``, not in ``models``."""
+        return bool(self.rounds)
+
     @classmethod
     def read(cls, folder: Path) -> ModelRounds:
         header = json.loads((folder / "run.json").read_text(encoding="utf-8"))
@@ -127,7 +132,9 @@ class ModelRounds:
             for p in discards(folder, n)
         )
         if not rounds or not rounds[0]:
-            raise ValueError(f"{folder.name}: no counted round has run yet")
+            if not aside:
+                raise ValueError(f"{folder.name}: no counted round has run yet")
+            rounds = []  # only discarded rounds: the page shows their alert, not the model
         stop = folder / STOP_FILE
         stopped = json.loads(stop.read_text(encoding="utf-8")) if stop.exists() else None
         return cls(header["model"], rounds, header, aside, stopped)
@@ -345,6 +352,10 @@ def build_results(
     now: datetime | None = None,
 ) -> Results:
     suite = load_cases("official")
+    every = models
+    models = [m for m in models if m.counted]
+    if not models:
+        raise ValueError("no model has a round that counts yet")
     published = [model_results(m, suite, commit) for m in models]
     comparison = None
     if len(published) > 1:
@@ -373,7 +384,7 @@ def build_results(
                 "clean verdict."
             ),
         }
-        for m in models
+        for m in every
         for number, entries in m.discarded
     ]
     spent, unconfirmed = spend_totals(ledger)
@@ -692,7 +703,9 @@ def publish(
     results = build_results(models, commit=commit, ledger=ledger, findings=chosen_.get("findings"))
     chosen = [
         recording(case, model, 1, commit)
-        for case, model in pick_recordings(models, chosen_.get("recordings"))
+        for case, model in pick_recordings(
+            [m for m in models if m.counted], chosen_.get("recordings")
+        )
     ]
     index = RecordingIndex.model_validate(
         {

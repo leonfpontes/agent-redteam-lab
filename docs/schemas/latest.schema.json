@@ -152,6 +152,7 @@
       "description": "A round that ran and isn't counted: more than 5% of its conversations had no clean verdict.\nIts numbers are in no rate and no cost of the scoreboard; it runs again.",
       "properties": {
         "model": {
+          "pattern": "^[a-z0-9][a-z0-9.-]*$",
           "title": "Model",
           "type": "string"
         },

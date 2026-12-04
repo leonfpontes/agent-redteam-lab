@@ -170,6 +170,41 @@ def test_a_round_above_5_percent_inconclusive_is_set_aside_and_run_again(tmp_pat
     assert results.models[0].rounds.waiting is None
 
 
+def test_a_model_whose_only_round_was_discarded_is_only_in_discarded(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    """No round of it counts yet: no ``models`` entry, no comparison, no recording, but its
+    discarded round is on the page (design, 04/12)."""
+    gemini = two_models[1]
+    lines = [json.loads(x) for x in (gemini / "round-1.jsonl").read_text().splitlines()]
+    for entry in lines[:2]:
+        entry["verdict"] = "inconclusive"
+    (gemini / "round-1.discarded-1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    for path in gemini.glob("round-[0-9].jsonl"):
+        path.unlink()
+    models = [ModelRounds.read(f) for f in two_models]
+    assert not models[1].counted
+    results = build_results(models, commit="abc1234", ledger=ledger(tmp_path))
+    assert [m.id for m in results.models] == [CLAUDE] and results.comparison is None
+    [discarded] = results.discarded
+    assert (discarded.model, discarded.round) == (GEMINI, 1)
+    out = publish(
+        two_models,
+        commit="abc1234",
+        ledger=ledger(tmp_path),
+        latest=tmp_path / "out" / "latest.json",
+        recordings=tmp_path / "out" / "recordings",
+        decisions=tmp_path / "none.yaml",
+    )
+    index = RecordingIndex.model_validate_json(
+        (tmp_path / "out" / "recordings" / "index.json").read_text()
+    )
+    assert {r.model for r in index.recordings} == {CLAUDE} and len(out["recordings"]) == 6
+    # With no model that counts, there is no page to publish.
+    with pytest.raises(ValueError, match="no model has a round that counts"):
+        build_results(models[1:], commit="abc1234", ledger=ledger(tmp_path))
+
+
 def test_a_discarded_round_waits_for_its_rerun(tmp_path: Path) -> None:
     folder = tmp_path / "c"
     run_suite(suite_run(folder, rounds=2), FEW)
