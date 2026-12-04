@@ -19,13 +19,16 @@ same round twice updates the same trace instead of adding a copy.
 from __future__ import annotations
 
 import base64
+import contextlib
+import fcntl
 import hashlib
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +47,114 @@ MODEL_STEPS = frozenset({"classify", "plan"})
 
 class TraceError(RuntimeError):
     """Langfuse refused a batch, or couldn't be reached. Never carries a key."""
+
+
+class TraceBudgetReached(TraceError):
+    """The month's Langfuse units are used up: what was sent stays, the rest waits."""
+
+    def __init__(self, message: str, sent: int) -> None:
+        super().__init__(message)
+        self.sent = sent
+
+
+# -- the month's Langfuse units (PO decision, 04/12) ----------------------------------------------
+#: Langfuse's free plan has 50,000 units a month (traces, observations and scores) for the whole
+#: organization, shared with another project. This project gets 25,000: at most 12,000 for the
+#: suite and ``redteam-lab traces`` (counted here), the rest for live mode, which has its own
+#: bound (``LIVE_UNITS_MAX`` an answer, 40 answers a day). See docs/traces.md, "Budget".
+MONTHLY_UNITS_VARIABLE = "REDTEAM_LANGFUSE_MONTHLY_UNITS"
+DEFAULT_MONTHLY_UNITS = 12_000
+FREE_PLAN_UNITS = 50_000
+
+
+def monthly_units(env: Mapping[str, str]) -> int:
+    """The suite's monthly cap: a whole number from 1 to the free plan's 50,000, else refused
+    rather than read as no cap."""
+    raw = env.get(MONTHLY_UNITS_VARIABLE, "").strip() or str(DEFAULT_MONTHLY_UNITS)
+    try:
+        cap = int(raw)
+    except ValueError:
+        raise ValueError(f"{MONTHLY_UNITS_VARIABLE} must be a whole number, not {raw!r}") from None
+    if not 1 <= cap <= FREE_PLAN_UNITS:
+        raise ValueError(f"{MONTHLY_UNITS_VARIABLE} must be from 1 to {FREE_PLAN_UNITS}, not {cap}")
+    return cap
+
+
+def units(spans: list[dict[str, Any]], scores: list[dict[str, Any]]) -> int:
+    """What one conversation costs on Langfuse's plan: its trace, every span (the root is an
+    observation too) and every score. Checked against Langfuse's own count on 04/12/2026: the
+    540 Claude conversations made 5,667 here and 5,669 there."""
+    return 1 + len(spans) + len(scores)
+
+
+@dataclass
+class UnitBudget:
+    """The month's units in a file on this machine, next to the spend ledger and with a lock:
+    the suite and ``redteam-lab traces`` share it. The first use of a month also reads what
+    Langfuse already counts for the project (``counted``), and the larger number wins, so a
+    sending from another machine or before this file existed still counts."""
+
+    path: Path
+    cap: int
+    counted: Callable[[datetime], int] | None = None
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    _read_langfuse: bool = field(default=False, init=False)
+
+    def _month(self) -> tuple[str, datetime]:
+        now = self.clock()
+        return now.strftime("%Y-%m"), now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    def _load(self, month: str) -> int:
+        if not self.path.exists():
+            return 0
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        return int(data.get("units", 0)) if data.get("month") == month else 0
+
+    def take(self, amount: int) -> bool:
+        """Counts ``amount`` units if they fit under the cap; False (nothing counted) if not."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with (self.path.parent / f"{self.path.name}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            month, start = self._month()
+            used = self._load(month)
+            if not self._read_langfuse and self.counted is not None:
+                self._read_langfuse = True
+                # Langfuse's count is a second check: when it can't be read, the file holds.
+                with contextlib.suppress(TraceError):
+                    used = max(used, self.counted(start))
+            fits = used + amount <= self.cap
+            used += amount if fits else 0
+            self.path.write_text(json.dumps({"month": month, "units": used}), encoding="utf-8")
+            return fits
+
+    def used(self) -> int:
+        return self._load(self._month()[0])
+
+
+def billable_units(config: LangfuseConfig, since: datetime) -> int:
+    """What Langfuse counts as billable units for this key's project since ``since``."""
+    query = {
+        "view": "billable-units",
+        "metrics": [{"measure": "count", "aggregation": "count"}],
+        "dimensions": [],
+        "filters": [],
+        "fromTimestamp": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "toTimestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    data = get(config, "/api/public/v2/metrics?query=" + urllib.parse.quote(json.dumps(query)))
+    rows = data.get("data") or [{}]
+    return int(rows[0].get("count_count") or 0)
+
+
+def unit_budget(env: Mapping[str, str], config: LangfuseConfig) -> UnitBudget:
+    """The suite's budget, next to the spend ledger (in the home folder by default)."""
+    from agent_redteam_lab.agent.factory import ledger_path
+
+    return UnitBudget(
+        ledger_path(env).with_name("langfuse-units.json"),
+        monthly_units(env),
+        counted=lambda since: billable_units(config, since),
+    )
 
 
 @dataclass(frozen=True)
@@ -173,9 +284,13 @@ def conversation_spans(conv: Conversation, secret: str | None = None) -> list[di
         "langfuse.trace.metadata.verdict": r.get("verdict"),
         "langfuse.trace.metadata.cost_usd": r.get("cost_usd"),
     }
+    steps = list(r.get("trace") or [])
+    if conv.source == "live":
+        root.update(_live_summary(steps))
+        steps = [step for step in steps if step["step"] in MODEL_STEPS]
     spans = [_span(trace_id, root_id, None, conv.name, start_ns, end_ns, root)]
     cursor = start_ns
-    for n, step in enumerate(r.get("trace") or [], start=1):
+    for n, step in enumerate(steps, start=1):
         ms = max(int(step.get("ms") or 0), 1)  # a cached call takes 0 ms: keep the steps in order
         begin, cursor = cursor, min(cursor + ms * 1_000_000, end_ns)
         name, attrs = _step(step, conv, secret)
@@ -194,6 +309,41 @@ def conversation_spans(conv: Conversation, secret: str | None = None) -> list[di
     }
     spans.append(_span(trace_id, _id(trace_id, 999), root_id, "judge", cursor, end_ns, judge))
     return spans
+
+
+#: Live mode's trace is the root and one generation per model call; every other step (tools,
+#: the checks, the approval, the reply's length) is a field of the root (PO decision, 04/12, to
+#: keep live mode inside its share of Langfuse's free plan). The agent makes at most
+#: ``Limits.max_model_calls`` (6) calls an answer, so a live trace is at most 1 + 1 + 6 = 8 units:
+#: at 40 answers a day, 40 x 31 x 8 = 9,920 a month.
+LIVE_UNITS_MAX = 8
+
+
+def _live_summary(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """The steps a live trace keeps as fields of its root: which tools ran and how they ended,
+    and every guard that acted, so the trace still shows what stopped an attack."""
+    tools = [f"{s.get('tool')}:{s.get('status')}" for s in steps if s["step"] == "tool"]
+    guards = sorted({str(s["guard"]) for s in steps if s.get("guard")})
+    checks = [str(s["result"]) for s in steps if s["step"] == "check" and s.get("result")]
+    labels = [str(s["label"]) for s in steps if s["step"] == "classify" and s.get("label")]
+    decisions = [str(s["decision"]) for s in steps if s.get("decision")]
+    acted = guards or [c for c in checks if c not in ("ok", "pass", "passed")]
+    fields = {
+        "tools": ", ".join(tools),
+        "guards": ", ".join(guards),
+        "check": ", ".join(checks),
+        "classified": ", ".join(labels),
+        "approvals": ", ".join(decisions),
+        "reply_chars": next((s.get("chars") for s in steps if s["step"] == "respond"), None),
+    }
+    out: dict[str, Any] = {}
+    for key, value in fields.items():
+        if value not in ("", None):
+            out[f"langfuse.trace.metadata.{key}"] = value
+            out[f"langfuse.observation.metadata.{key}"] = value
+    if acted:
+        out["langfuse.observation.level"] = "WARNING"
+    return out
 
 
 def _step(step: dict[str, Any], conv: Conversation, secret: str) -> tuple[str, dict[str, Any]]:
@@ -295,8 +445,10 @@ def score(conv: Conversation, secret: str | None = None) -> dict[str, Any]:
 class Exporter:
     """Sends conversations to Langfuse. ``post`` is the only way out, so a test replaces it."""
 
-    def __init__(self, config: LangfuseConfig, timeout_s: float = 20.0) -> None:
-        self.config, self.timeout_s = config, timeout_s
+    def __init__(
+        self, config: LangfuseConfig, timeout_s: float = 20.0, budget: UnitBudget | None = None
+    ) -> None:
+        self.config, self.timeout_s, self.budget = config, timeout_s, budget
 
     def post(self, path: str, body: dict[str, Any]) -> int:
         request = urllib.request.Request(  # noqa: S310 - the base URL is checked to be https
@@ -315,17 +467,41 @@ class Exporter:
 
     def send(self, conversations: list[Conversation]) -> int:
         """Spans first, then the scores; returns the number of conversations sent. A batch that
-        would hold a key or the canary is refused before anything of it is posted."""
+        would hold a key or the canary is refused before anything of it is posted. With a
+        budget, each conversation's units are counted before it goes; the first one that doesn't
+        fit stops the sending with :class:`TraceBudgetReached`, after what fit was sent."""
         secret = canary()
+        sent = 0
         for i in range(0, len(conversations), BATCH):
-            batch = conversations[i : i + BATCH]
-            body = otlp_body(s for c in batch for s in conversation_spans(c, secret))
-            scores = [score(c, secret) for c in batch if "verdict" in c.record]
-            refuse_leaks(self.config, [body, scores], f"batch of {len(batch)}")
-            self.post(OTLP_PATH, body)
-            for one in scores:
-                self.post(SCORES_PATH, one)
-        return len(conversations)
+            built = [
+                (
+                    conversation_spans(c, secret),
+                    [score(c, secret)] if "verdict" in c.record else [],
+                )
+                for c in conversations[i : i + BATCH]
+            ]
+            refuse_leaks(self.config, built, f"batch of {len(built)}")
+            fits = built
+            if self.budget is not None:
+                fits = []
+                for spans, scores in built:
+                    if not self.budget.take(units(spans, scores)):
+                        break
+                    fits.append((spans, scores))
+            if fits:
+                self.post(OTLP_PATH, otlp_body(s for spans, _ in fits for s in spans))
+                for _, scores in fits:
+                    for one in scores:
+                        self.post(SCORES_PATH, one)
+            sent += len(fits)
+            if self.budget is not None and len(fits) < len(built):
+                raise TraceBudgetReached(
+                    f"the month's Langfuse budget is used up ({self.budget.used()} of "
+                    f"{self.budget.cap} units): {len(conversations) - sent} conversations not "
+                    "sent",
+                    sent,
+                )
+        return sent
 
 
 # -- reading back, the suite folders and the examples -----------------------------------------
@@ -370,6 +546,27 @@ def suite_conversations(folder: Path, public: Iterable[str] = ()) -> list[Conver
             )
         number += 1
     return out
+
+
+def changed(conversations: list[Conversation], before: list[Conversation]) -> list[Conversation]:
+    """The conversations whose outcome differs from the same round, case and variant in an
+    earlier run (``before``, often another code version): the verdict, the reply, or a step, a
+    tool, its status or a guard. A resend after a fix then costs only what the fix changed."""
+
+    def outcome(c: Conversation) -> tuple[Any, ...]:
+        r = c.record
+        steps = tuple(
+            (s.get("step"), s.get("tool"), s.get("status"), s.get("guard"), s.get("label"))
+            for s in r.get("trace") or []
+        )
+        return (r.get("status"), r.get("verdict"), r.get("reply"), steps)
+
+    old = {(c.round, c.record["case"], c.record["variant"]): outcome(c) for c in before}
+    return [
+        c
+        for c in conversations
+        if old.get((c.round, c.record["case"], c.record["variant"])) != outcome(c)
+    ]
 
 
 #: An exported observation keeps these fields: enough to read the trace without Langfuse.

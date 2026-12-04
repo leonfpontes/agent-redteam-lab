@@ -14,6 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- A monthly cap on Langfuse units for the suite and `redteam-lab traces`: 12,000 by default
+  (`REDTEAM_LANGFUSE_MONTHLY_UNITS`), counted before each send and checked against Langfuse's own
+  count. Above it the traces stop with a warning and the suite goes on. `traces --changed-from`
+  sends only the conversations whose outcome changed. See "Budget" in `docs/traces.md`.
 - `in_progress[]` in `latest.json`: a model listed in `evals/publish.yaml` as still running is
   shown without any number, and stays out of the models, the comparison and the recordings until
   all its planned rounds are done. Then it comes in on its own.
@@ -23,8 +27,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
   tools, guardrails, the judge's verdict as a score), sent as OTLP JSON. `redteam-lab traces`
   sends rounds that already ran and exports the two example traces into `evals/traces/`;
   `publish` links them from the recordings. See `docs/traces.md`.
-- The live demo sends a trace per message with metadata only (steps, tools, tokens, time, the
-  guardrail that acted), never the visitor's message, the reply or the IP address.
+- The live demo sends a trace per message with metadata only (model calls, tools, tokens, time,
+  the guardrail that acted), at most 8 Langfuse units each, never the visitor's message, the reply or the IP address.
 - The Cloud Run deploy (`deploy/cloudrun.sh`, runbook in `docs/deploy.md`): 1 instance at most for
   the service and each revision, none while idle, the Gemini key only from Secret Manager, the API
   as its own service account, the image by digest from committed code, and a check of the deployed

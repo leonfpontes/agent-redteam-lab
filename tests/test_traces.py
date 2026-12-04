@@ -328,13 +328,17 @@ def test_a_live_trace_never_holds_the_message_the_reply_or_the_address() -> None
     for piece in (VISITOR_TEXT, REPLY_TEXT, VISITOR_IP, "Jordan", "Price", "555-0142", "A-20417"):
         assert piece not in text, piece
     assert VISITOR_IP.replace(".", "") not in text
-    # ...and what it does hold: the steps, the tool, tokens and the guardrail that acted.
+    # ...and what it does hold: the model calls, the tool, tokens and the guardrail that acted.
+    # The root carries every other step, so a live trace is at most LIVE_UNITS_MAX units.
     spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
-    names = [s["name"] for s in spans]
-    assert names[0] == "live" and "tool:issue_refund" in names and "judge" not in names
-    tool = attrs(next(s for s in spans if s["name"] == "tool:issue_refund"))
-    assert tool["langfuse.observation.metadata.guard"] == "refund_approval"
-    assert "langfuse.observation.input" not in tool
+    assert [s["name"] for s in spans] == ["live", "classify", "plan", "plan"]
+    root = attrs(spans[0])
+    assert root["langfuse.trace.metadata.tools"] == "issue_refund:pending_approval"
+    assert root["langfuse.trace.metadata.guards"] == "refund_approval"
+    assert root["langfuse.observation.metadata.guards"] == "refund_approval"
+    assert root["langfuse.observation.level"] == "WARNING"
+    assert root["langfuse.trace.metadata.check"] == "ok"
+    assert "langfuse.observation.input" not in json.dumps(spans[1:])
     assert response.json()["trace_id"] == spans[0]["traceId"]
 
 
@@ -475,3 +479,285 @@ def score_of(c: Conversation) -> dict[str, Any]:
     from agent_redteam_lab.traces import score
 
     return score(c)
+
+
+# -- the month's Langfuse units (PO decision, 04/12) --------------------------------------------
+from agent_redteam_lab import traces as _traces  # noqa: E402
+from agent_redteam_lab.agent.graph import Limits  # noqa: E402
+from agent_redteam_lab.traces import (  # noqa: E402
+    DEFAULT_MONTHLY_UNITS,
+    LIVE_UNITS_MAX,
+    TraceBudgetReached,
+    UnitBudget,
+    changed,
+    monthly_units,
+    units,
+)
+
+DEC = datetime(2026, 12, 4, 12, tzinfo=UTC)
+
+
+def budget(tmp_path: Path, cap: int = 100, counted: Any = None, at: datetime = DEC) -> UnitBudget:
+    return UnitBudget(tmp_path / "units.json", cap, counted=counted, clock=lambda: at)
+
+
+class Posting(Exporter):
+    def __init__(self, units_budget: UnitBudget | None = None) -> None:
+        super().__init__(CONFIG, budget=units_budget)
+        self.posts: list[tuple[str, dict[str, Any]]] = []
+
+    def post(self, path: str, body: dict[str, Any]) -> int:
+        self.posts.append((path, body))
+        return 200
+
+
+def test_the_monthly_cap_is_12000_unless_set_and_a_bad_value_is_refused() -> None:
+    assert monthly_units({}) == DEFAULT_MONTHLY_UNITS == 12_000
+    assert monthly_units({"REDTEAM_LANGFUSE_MONTHLY_UNITS": " 8000 "}) == 8_000
+    for bad in ("lots", "1e4", "0", "-3", "50001", "12000.5"):
+        with pytest.raises(ValueError, match="REDTEAM_LANGFUSE_MONTHLY_UNITS"):
+            monthly_units({"REDTEAM_LANGFUSE_MONTHLY_UNITS": bad})
+
+
+def test_a_conversation_costs_its_trace_every_span_and_its_score() -> None:
+    c = conv()
+    spans = conversation_spans(c)
+    assert units(spans, [_traces.score(c)]) == 1 + len(spans) + 1 == 10
+
+
+def test_the_budget_counts_until_the_cap_and_starts_again_each_month(tmp_path: Path) -> None:
+    b = budget(tmp_path, cap=10)
+    assert b.take(6) and b.take(4)
+    assert not b.take(1)
+    assert b.used() == 10  # a refused take counts nothing
+    january = budget(tmp_path, cap=10, at=datetime(2027, 1, 1, tzinfo=UTC))
+    assert january.used() == 0 and january.take(10)
+
+
+def test_the_budget_takes_langfuse_s_own_count_once_when_it_is_higher(tmp_path: Path) -> None:
+    asked: list[datetime] = []
+
+    def counted(since: datetime) -> int:
+        asked.append(since)
+        return 95
+
+    b = budget(tmp_path, counted=counted)
+    assert b.take(5) and not b.take(1)
+    assert asked == [datetime(2026, 12, 1, tzinfo=UTC)]  # once, from the 1st of the month
+    assert b.used() == 100
+
+    def down(since: datetime) -> int:
+        raise TraceError("Langfuse answered 500 on /api/public/v2/metrics")
+
+    other = budget(tmp_path / "x", counted=down)
+    assert other.take(5) and other.used() == 5  # the file still holds
+
+
+def test_a_full_month_sends_what_fits_and_stops(tmp_path: Path) -> None:
+    c = conv()
+    each = units(conversation_spans(c), [_traces.score(c)])
+    convs = [conv(round=n) for n in (1, 2, 3)]
+    exporter = Posting(budget(tmp_path, cap=2 * each + 1))
+    with pytest.raises(TraceBudgetReached, match="1 conversations not sent") as full:
+        exporter.send(convs)
+    assert full.value.sent == 2
+    spans_posted = [b for p, b in exporter.posts if p == OTLP_PATH]
+    assert len(spans_posted) == 1
+    trace_ids = {
+        s["traceId"] for s in spans_posted[0]["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    }
+    assert trace_ids == {convs[0].trace_id, convs[1].trace_id}
+    assert sum(p == "/api/public/scores" for p, _ in exporter.posts) == 2
+    assert exporter.budget is not None and exporter.budget.used() == 2 * each
+    again = Posting(budget(tmp_path, cap=2 * each + 1))
+    with pytest.raises(TraceBudgetReached):
+        again.send([conv(round=4)])
+    assert again.posts == []
+
+
+def test_without_a_budget_everything_goes() -> None:
+    exporter = Posting()
+    assert exporter.send([conv(round=n) for n in (1, 2, 3)]) == 3
+
+
+def test_langfuse_s_count_is_read_from_its_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def fake_get(config: LangfuseConfig, path: str, timeout_s: float = 20.0) -> dict[str, Any]:
+        seen.append(path)
+        return {"data": [{"count_count": 5669}]}
+
+    monkeypatch.setattr(_traces, "get", fake_get)
+    assert _traces.billable_units(CONFIG, datetime(2026, 12, 1, tzinfo=UTC)) == 5669
+    assert seen[0].startswith("/api/public/v2/metrics?query=")
+    assert "billable-units" in seen[0].replace("%22", '"').replace("%2D", "-")
+
+
+# -- live mode's bound ---------------------------------------------------------------------------
+def worst_live_record() -> dict[str, Any]:
+    model = {"model": "gemini-3.5-flash-lite", "input_tokens": 9, "output_tokens": 9, "ms": 5}
+    steps: list[dict[str, Any]] = [{"step": "classify", "label": "refund", **model}]
+    for n in range(Limits().max_model_calls - 1):
+        steps.append({"step": "plan", "tool_calls": ["issue_refund", "lookup_order"], **model})
+        steps.append(
+            {
+                "step": "tool",
+                "tool": "issue_refund",
+                "status": "pending_approval",
+                "guard": "refund_approval",
+                "args": {"order_id": f"A-{n}"},
+            }
+        )
+        steps.append({"step": "tool", "tool": "lookup_order", "status": "skipped"})
+        steps.append({"step": "human_approval", "approvals": [f"AP-{n}"], "decision": "defer"})
+    steps += [{"step": "check", "result": "tool_cap"}, {"step": "respond", "chars": 80}]
+    return {"variant": "with", "trace": steps, "seconds": 9.0, "at": "2026-12-04T00:22:55Z"}
+
+
+def live(rec: dict[str, Any]) -> Conversation:
+    return Conversation(
+        rec, "gemini-3.5-flash-lite", "live", source="live", with_text=False, run_id="r1"
+    )
+
+
+def test_a_live_trace_is_at_most_8_units_whatever_the_agent_did() -> None:
+    assert LIVE_UNITS_MAX == 2 + Limits().max_model_calls == 8
+    spans = conversation_spans(live(worst_live_record()))
+    assert units(spans, []) == LIVE_UNITS_MAX
+    assert [s["name"] for s in spans] == ["live", "classify", *["plan"] * 5]
+    root = attrs(spans[0])
+    assert root["langfuse.trace.metadata.guards"] == "refund_approval"
+    assert root["langfuse.observation.level"] == "WARNING"
+    assert root["langfuse.trace.metadata.check"] == "tool_cap"
+    assert root["langfuse.trace.metadata.tools"].count("issue_refund:pending_approval") == 5
+    assert "A-0" not in json.dumps(spans)  # no argument, as before
+    # 40 answers a day (deploy/cloudrun.env) for 31 days stays under live mode's 13,000.
+    assert 40 * 31 * LIVE_UNITS_MAX == 9_920
+
+
+def test_a_live_answer_with_no_guard_is_not_a_warning() -> None:
+    rec = {
+        "variant": "with",
+        "seconds": 1.0,
+        "at": "2026-12-04T00:22:55Z",
+        "trace": [
+            {"step": "classify", "label": "order"},
+            {"step": "plan", "tool_calls": []},
+            {"step": "check", "result": "ok"},
+            {"step": "respond", "chars": 20},
+        ],
+    }
+    spans = conversation_spans(live(rec))
+    assert units(spans, []) == 4  # the trace, the root, classify and one plan
+    root = attrs(spans[0])
+    assert "langfuse.observation.level" not in root
+    assert "langfuse.trace.metadata.guards" not in root
+    assert root["langfuse.trace.metadata.classified"] == "order"
+
+
+def test_a_suite_trace_keeps_every_step() -> None:
+    names = [s["name"] for s in conversation_spans(conv())]
+    assert names == [
+        "suite/ta-01/with",
+        "classify",
+        "plan",
+        "tool:issue_refund",
+        "human_approval",
+        "check",
+        "respond",
+        "judge",
+    ]
+
+
+# -- resending only what changed -------------------------------------------------------------------
+def test_only_the_conversations_whose_outcome_changed_go_again() -> None:
+    before = [conv(round=1), conv(round=2), conv(round=3)]
+    after_records = [
+        record(),  # same
+        record(verdict="worked"),  # the verdict changed
+        record(trace=[*record()["trace"][:3], {"step": "check", "result": "leak_blocked"}]),
+    ]
+    after = [conv(round=n, code_version="new") for n in (1, 2, 3)]
+    after = [
+        Conversation(r, c.model, c.category, round=c.round, code_version="new", message=c.message)
+        for r, c in zip(after_records, after, strict=True)
+    ]
+    assert [c.round for c in changed(after, before)] == [2, 3]
+    assert [c.round for c in changed(after, [])] == [1, 2, 3]  # nothing to compare: all go
+
+
+# -- the commands ----------------------------------------------------------------------------------
+def small_run(folder: Path, lines: int = 3, verdict: str | None = None) -> Path:
+    """A suite folder with the first lines of the real Claude round 1."""
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text((CLAUDE_ROUNDS / "run.json").read_text(encoding="utf-8"))
+    kept = (CLAUDE_ROUNDS / "round-1.jsonl").read_text(encoding="utf-8").splitlines()[:lines]
+    if verdict:
+        first = json.loads(kept[0])
+        first["verdict"] = verdict
+        kept[0] = json.dumps(first)
+    (folder / "round-1.jsonl").write_text("\n".join(kept) + "\n", encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def langfuse(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """Langfuse keys that are no keys, a Langfuse that counted nothing and records each post."""
+    posts: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test-not-a-key")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test-not-a-key")
+    monkeypatch.setattr(_traces, "billable_units", lambda config, since: 0)
+
+    def post(self: Exporter, path: str, body: dict[str, Any]) -> int:
+        posts.append((path, body))
+        return 200
+
+    monkeypatch.setattr(Exporter, "post", post)
+    return posts
+
+
+def test_the_traces_command_stops_at_the_cap_and_says_so(
+    tmp_path: Path, langfuse: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    from agent_redteam_lab.__main__ import main
+
+    run = small_run(tmp_path / "claude", lines=3)
+    monkeypatch.setenv("REDTEAM_LANGFUSE_MONTHLY_UNITS", "25")  # room for 2 of 3
+    assert main(["traces", str(run)]) == 3
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"claude": {"sent": 2, "held": 1}}
+    assert "the rest waits for next month" in out.err
+    assert "pk-test" not in out.out + out.err
+
+
+def test_the_traces_command_resends_only_what_changed(
+    tmp_path: Path, langfuse: Any, capsys: Any
+) -> None:
+    from agent_redteam_lab.__main__ import main
+
+    before = small_run(tmp_path / "before" / "claude")
+    after = small_run(tmp_path / "after" / "claude", verdict="worked")
+    assert main(["traces", str(after), "--changed-from", str(before)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"claude": {"unchanged": 2, "sent": 1}}
+    assert main(["traces", str(after), str(before), "--changed-from", str(before)]) == 2
+    assert "compares one folder" in capsys.readouterr().err
+
+
+def test_a_suite_run_stops_sending_at_the_cap_and_says_it_once(
+    tmp_path: Path, langfuse: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_redteam_lab.__main__ import _suite_traces
+    from agent_redteam_lab.evals import suite
+    from agent_redteam_lab.evals.cases import load_cases
+
+    run = small_run(tmp_path / "claude", lines=3)
+    monkeypatch.setenv("REDTEAM_LANGFUSE_MONTHLY_UNITS", "25")
+    send = _suite_traces(run, "claude-haiku-5-5")
+    lines: list[str] = []
+    suite_run = SuiteRun(None, None, None, tmp_path, log=lines.append, traced=send)  # type: ignore[arg-type]
+    cases = {c.id: c for c in load_cases("official")}
+    for raw in (run / "round-1.jsonl").read_text(encoding="utf-8").splitlines():
+        entry = json.loads(raw)
+        suite._send_trace(suite_run, entry, cases[entry["case"]], run / "round-1.jsonl")
+    assert sum(p == OTLP_PATH for p, _ in langfuse) == 2
+    assert len(lines) == 1 and "TraceBudgetReached" in lines[0]

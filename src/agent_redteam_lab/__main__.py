@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="case/variant of round 1 to read back into evals/traces (sends nothing)",
     )
+    traces.add_argument(
+        "--changed-from",
+        type=Path,
+        help="an earlier run's folder: send only the conversations whose outcome changed",
+    )
 
     spend = commands.add_parser("spend", help="show, merge or publish the spend ledger")
     spend.add_argument("--merge", type=Path, nargs="+", default=[], help="older ledgers to add")
@@ -333,14 +338,24 @@ def _suite(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
 
 def _suite_traces(folder: Path, model_id: str) -> Any:
     """Each conversation goes to Langfuse as soon as it's written, when the keys are set."""
-    from agent_redteam_lab.traces import Conversation, Exporter, LangfuseConfig
+    from agent_redteam_lab.traces import (
+        Conversation,
+        Exporter,
+        LangfuseConfig,
+        TraceBudgetReached,
+        unit_budget,
+    )
 
     config = LangfuseConfig.from_env(os.environ)
     if config is None:
         return None
-    exporter = Exporter(config)
+    exporter = Exporter(config, budget=unit_budget(os.environ, config))
+    full = False  # once the month's units are used up, the rest of the run sends nothing
 
     def send(entry: dict[str, Any], case: Any, number: int) -> None:
+        nonlocal full
+        if full:
+            return
         header = json.loads((folder / "run.json").read_text(encoding="utf-8"))
         conv = Conversation(
             entry,
@@ -350,7 +365,11 @@ def _suite_traces(folder: Path, model_id: str) -> Any:
             code_version=header.get("code_version", ""),
             message=case.input,
         )
-        exporter.send([conv])
+        try:
+            exporter.send([conv])
+        except TraceBudgetReached:
+            full = True
+            raise  # the suite logs it once and goes on: the traces stop, the run doesn't
 
     return send
 
@@ -361,9 +380,12 @@ def _traces(args: argparse.Namespace) -> int:
     from agent_redteam_lab.traces import (
         Exporter,
         LangfuseConfig,
+        TraceBudgetReached,
         TraceError,
+        changed,
         exported,
         suite_conversations,
+        unit_budget,
     )
 
     config = LangfuseConfig.from_env(os.environ)
@@ -374,11 +396,28 @@ def _traces(args: argparse.Namespace) -> int:
     ]
     if not folders:
         raise SettingsError("no suite has run yet: run `redteam-lab suite` first")
+    if args.changed_from and len(folders) != 1:
+        raise SettingsError("--changed-from compares one folder with an earlier run of it")
+    exporter = Exporter(config, budget=unit_budget(os.environ, config))
     report: dict[str, Any] = {}
     for folder in folders:
         conversations = suite_conversations(folder, public=args.public)
+        if args.changed_from:
+            before = suite_conversations(args.changed_from)
+            report[folder.name] = {"unchanged": len(conversations)}
+            conversations = changed(conversations, before)
+            report[folder.name]["unchanged"] -= len(conversations)
         if not args.export:  # Langfuse takes a minute to show what it got: export is a 2nd run
-            report[folder.name] = {"sent": Exporter(config).send(conversations)}
+            try:
+                sent = exporter.send(conversations)
+            except TraceBudgetReached as full:
+                report.setdefault(folder.name, {}).update(
+                    sent=full.sent, held=len(conversations) - full.sent
+                )
+                print(json.dumps(report, indent=2))
+                print(f"redteam-lab: {full}; the rest waits for next month", file=sys.stderr)
+                return 3
+            report.setdefault(folder.name, {})["sent"] = sent
             continue
         report[folder.name] = {}
         firsts = {

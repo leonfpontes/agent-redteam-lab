@@ -35,11 +35,16 @@ refused whole if either is there.
 
 With the two keys set, `redteam-lab serve` sends one trace per visitor message. On Cloud Run,
 which gives an instance CPU only during a request, it is sent before the reply, within 5
-seconds; elsewhere, after the reply on another thread. It holds the steps, the tools and their
-status, the tokens, the time and the guardrail that acted. It never sends the visitor's message,
-the agent's reply, a tool's arguments or the visitor's IP address, not even as a hash. A test
-sends a message through the API and fails if any of those appears anywhere in what would be
-posted. A failed send is logged and the visitor still gets the reply.
+seconds; elsewhere, after the reply on another thread. To keep it small, a live trace is the root
+plus one observation per model call (classify and each plan, with model, tokens and time). The
+rest is metadata on the root: each tool with its status (`issue_refund:pending_approval`), the
+guardrails that acted, the approvals asked, the final check and the reply's length. The root is a
+`WARNING` when a guardrail acted or the check wasn't `ok`, so those traces can be filtered.
+
+It never sends the visitor's message, the agent's reply, a tool's arguments or the visitor's IP
+address, not even as a hash. A test sends a message through the API and fails if any of those
+appears anywhere in what would be posted. A failed send is logged and the visitor still gets the
+reply.
 
 ## The two examples
 
@@ -56,3 +61,44 @@ uv run redteam-lab publish   # fills the recordings' langfuse_url from evals/tra
 
 An export is refused while Langfuse doesn't have every step yet, or if it would hold a key or
 the canary.
+
+## Budget
+
+Langfuse's free plan gives the organization 50,000 units a month, and every trace, observation
+and score is one unit. Two projects share it:
+
+| Project | Units a month |
+|---|---|
+| Another project of the organization, with its own cap | 20,000 |
+| This project: the suite and `redteam-lab traces` | 12,000 (the cap below) |
+| This project: the live demo | at most 9,920 of the 13,000 left for it |
+| Slack | 5,000 |
+
+**Measured units per trace** (04/12/2026, our count matched Langfuse's within 2 units):
+
+- a suite conversation: 10.5 on average, 17 at most (the trace, its root, each step, the judge
+  and the verdict score). Sending Claude's 540 conversations cost 5,669 units;
+- a live message: 4 for a plain answer (the trace, the root, classify, one plan) and **8 at
+  most**, because the agent makes at most 6 model calls. With `LIVE_SITE_DAILY=40` in
+  `deploy/cloudrun.env`, a month is at most 40 × 31 × 8 = 9,920. A test holds that bound.
+
+**The cap.** The suite and `redteam-lab traces` count the units of each conversation before
+sending it, in `langfuse-units.json`, next to the spend ledger (`.local/state/agent-redteam-lab`
+in the home folder). The first send of a month also reads what Langfuse already counted for the
+project (the `billable-units` view of `/api/public/v2/metrics`) and keeps the larger number. The cap is 12,000 a month; set
+`REDTEAM_LANGFUSE_MONTHLY_UNITS` (a whole number from 1 to 50,000) to change it. When a
+conversation doesn't fit, the suite logs it once and goes on without traces, and
+`redteam-lab traces` sends what fits, says what's held and exits with 3. The live demo doesn't
+use this cap: its bound is the daily limit above.
+
+**Sending again.** After a change to the agent, send only the conversations whose outcome changed
+(status, verdict, reply or a step's tool, status, guardrail or label), comparing with a copy of
+the earlier run's folder made before running the suite again:
+
+```bash
+cp -r evals/results/suite/claude /tmp/claude-before   # before the new run
+uv run redteam-lab traces evals/results/suite/claude --changed-from /tmp/claude-before
+```
+
+The cap's month is the calendar month in UTC. The organization's billing cycle may turn on
+another day; Langfuse's Usage page shows the whole organization and its cycle.
