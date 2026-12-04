@@ -1519,17 +1519,7 @@ footer.site .legal {
 .model-meta .mono {
   color: var(--foreground);
 }
-.badge.sample {
-  border-style: solid;
-  border-color: var(--foreground);
-  color: var(--foreground);
-  background: var(--background);
-  font-family: var(--font-mono);
-}
-.badge.sample svg {
-  width: 12px;
-  height: 12px;
-}
+/* The Sample and in-progress badges: their look is in their classes (Atlas's Badge has no .badge class). */
 /* A model still running (in_progress[]): its note under the model bar. The badge's look is in its classes. */
 .in-progress-note {
   flex-basis: 100%;

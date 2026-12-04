@@ -337,7 +337,11 @@ function Board({ res }: { res: Results }) {
         </Badge>
       ))}
       {model.sample && (
-        <Badge variant="outline" className="sample">
+        <Badge
+          variant="outline"
+          // design: solid 1 px --foreground, mono text (Atlas's outline is --border and the sans font)
+          className="sample border-solid border-foreground bg-background font-mono text-foreground"
+        >
           <SampleIcon />
           Sample · {model.sample.cases} of {model.sample.of} cases
         </Badge>

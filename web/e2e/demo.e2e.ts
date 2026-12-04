@@ -307,3 +307,49 @@ test('a model in progress: its badge on one line, its note inside the screen, re
     }
   }
 })
+
+test('the Sample badge as designed: solid 1 px border and text in --foreground, mono text', async ({
+  page,
+}, info) => {
+  // The example's Gemini ran a sample (DEMO_DATA=example).
+  const widths = info.project.name === 'phone' ? [360, 412] : [1024, 1440]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const theme of ['dark', 'light']) {
+      await page.goto(`/scoreboard?model=gemini&${theme}`)
+      const badge = page.locator('.model-bar .sample')
+      await expect(badge).toHaveText(/^Sample · \d+ of \d+ cases$/)
+      await page.evaluate(() => document.fonts.ready)
+      const look = await badge.evaluate((el) => {
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--foreground)'
+        probe.style.fontFamily = 'var(--font-mono)'
+        el.parentElement!.append(probe)
+        const want = getComputedStyle(probe)
+        const fg = want.color
+        const mono = want.fontFamily
+        probe.remove()
+        const cs = getComputedStyle(el)
+        return {
+          style: cs.borderTopStyle,
+          width: cs.borderTopWidth,
+          border: cs.borderTopColor === fg,
+          color: cs.color === fg,
+          mono: cs.fontFamily === mono,
+        }
+      })
+      expect(look, `${width}px ${theme}`).toEqual({
+        style: 'solid',
+        width: '1px',
+        border: true,
+        color: true,
+        mono: true,
+      })
+      const lines = await linesOf(page, '.model-bar .sample')
+      expect(
+        lines.filter((l) => l.lines > 1),
+        `${width}px ${theme}`,
+      ).toEqual([])
+    }
+  }
+})
