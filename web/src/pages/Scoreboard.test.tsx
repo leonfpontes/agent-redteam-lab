@@ -70,10 +70,32 @@ describe('Scoreboard', () => {
     res.models = res.models.slice(0, 1)
     res.comparison = null
     files['/data/results/latest.json'] = { body: res }
-    renderApp('/scoreboard', files)
+    const { container } = renderApp('/scoreboard', files)
     expect(await screen.findByText(/The suite on Claude Haiku\./)).toBeInTheDocument()
     expect(screen.queryByText(/two models/)).toBeNull()
     expect(screen.queryByText(/ × /)).toBeNull()
+    // no tabs: a lone tab would be a control that does nothing; the model is named in the bar
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('tabpanel')).toBeNull()
+    expect(screen.getByText('Claude Haiku', { selector: '.model-bar .model-name' })).toBeInTheDocument()
+    expect(screen.getByText('claude-haiku-5-5', { selector: '.model-meta .mono' })).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Claude Haiku' })).toBeInTheDocument()
+    expect(await axe(container)).toEqual([])
+  })
+
+  it('with one model, a ?model= that is not in the file shows that model, with no error', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      models: unknown[]
+      comparison: unknown
+    }
+    res.models = res.models.slice(0, 1)
+    res.comparison = null
+    files['/data/results/latest.json'] = { body: res }
+    renderApp('/scoreboard?model=gemini', files)
+    expect(await screen.findByRole('table', { name: 'Claude Haiku' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('with two models, the intro says so', async () => {
@@ -205,15 +227,41 @@ describe('Scoreboard', () => {
     })
   })
 
-  it('a discarded round must name a model on the page', async () => {
+  it('a discarded round of a model with no round that counts yet shows on the page, with no tab', async () => {
+    const files = exampleFiles()
+    const base = discardedResults()
+    // Gemini's only round was discarded: Gemini is not in models[], Claude is the one model
+    const res = {
+      ...base,
+      models: base.models.filter((m) => m.id !== 'gemini-flash-lite'),
+      comparison: null,
+      discarded: [{ ...base.discarded[0]!, round: 1 }],
+    }
+    files['/data/results/latest.json'] = { body: res }
+    const { container } = renderApp('/scoreboard', files)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Round 1 of gemini-flash-lite is not counted')
+    expect(alert).toHaveTextContent('7% of its verdicts were inconclusive; above 5% a round is not trusted.')
+    expect(alert).toHaveTextContent(
+      'This model has no round that counts yet, so it is not on the scoreboard.',
+    )
+    expect(alert).toHaveTextContent('It ran on 2030-01-02 with gemini-flash-lite-001.')
+    expect(alert).not.toHaveTextContent(/numbers below/)
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.getByRole('table', { name: 'Claude Haiku' })).toBeInTheDocument()
+    expect(await axe(container)).toEqual([])
+  })
+
+  it('with two models, that alert shows on every view', async () => {
     const files = exampleFiles()
     const res = discardedResults()
-    res.discarded[0]!.model = 'some-other-model'
+    res.discarded = [{ ...res.discarded[0]!, model: 'gemini-3-flash', round: 1 }]
     files['/data/results/latest.json'] = { body: res }
-    renderApp('/scoreboard', files)
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'discarded[0].model is not a model on the page',
-    )
+    const { user } = renderApp('/scoreboard', files)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Round 1 of gemini-3-flash is not counted')
+    await user.click(screen.getByRole('tab', { name: 'Gemini Flash Lite' }))
+    await screen.findByRole('tab', { name: 'Gemini Flash Lite', selected: true })
+    expect(screen.getByRole('alert')).toHaveTextContent('Round 1 of gemini-3-flash is not counted')
   })
 
   it('on the Claude view, only the comparison heading says Gemini has round 1 only', async () => {

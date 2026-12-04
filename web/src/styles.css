@@ -1493,6 +1493,13 @@ footer.site .legal {
 .model-bar .tabs-list a {
   min-height: 40px;
 }
+/* One model in the file: its name where the tabs would be, as text (no control). */
+.model-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
 .model-meta {
   flex-basis: 100%;
   display: flex;

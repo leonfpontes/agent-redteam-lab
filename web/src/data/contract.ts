@@ -62,7 +62,7 @@ export const DISCARD_ABOVE = 0.05
 
 /** A round that ran with more than DISCARD_ABOVE inconclusive verdicts: left out of every rate and cost. */
 export interface Discarded {
-  /** a models[].id */
+  /** a models[].id, or the id of a model with no round that counts yet (not in models[]) */
   model: string
   version: string
   round: number
@@ -359,9 +359,7 @@ export function parseResults(raw: unknown): Results {
     commit: o.commit == null ? null : str(o.commit, 'commit'),
     judge_note: o.judge_note == null ? null : str(o.judge_note, 'judge_note'),
     discarded:
-      o.discarded == null
-        ? []
-        : arr(o.discarded, 'discarded').map((d, i) => discarded(d, `discarded[${i}]`, models)),
+      o.discarded == null ? [] : arr(o.discarded, 'discarded').map((d, i) => discarded(d, `discarded[${i}]`)),
     findings:
       o.findings == null
         ? []
@@ -395,11 +393,10 @@ function finding(v: unknown, field: string, models: ModelResult[]): Finding {
   }
 }
 
-function discarded(v: unknown, field: string, models: ModelResult[]): Discarded {
+function discarded(v: unknown, field: string): Discarded {
   const o = obj(v, field)
+  // A model with no round that counts yet is not in models[]: its discarded round is still shown.
   const model = str(o.model, `${field}.model`)
-  if (!models.some((m) => m.id === model))
-    throw new ContractError(`${field}.model`, 'is not a model on the page')
   const round = count(o.round, `${field}.round`)
   if (round < 1) throw new ContractError(`${field}.round`, 'is not 1 or more')
   return {

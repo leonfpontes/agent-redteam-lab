@@ -308,6 +308,289 @@ function Board({ res }: { res: Results }) {
     String(Number(m.cost_per_round.without.usd) + Number(m.cost_per_round.with.usd))
   const calls = model.cost_per_round.without.calls + model.cost_per_round.with.calls
 
+  // One model in the file: no tabs (a lone tab is a control that does nothing; "tab 1 of 1").
+  const single = res.models.length === 1
+  const bar = (
+    <div className="model-bar">
+      {single ? (
+        <p className="model-name">{model.label}</p>
+      ) : (
+        <TabsList aria-label="Model">
+          {res.models.map((m) => (
+            <TabsTrigger key={m.id} value={m.id} className="min-h-10 px-3">
+              {m.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      )}
+      {model.sample && (
+        <Badge variant="outline" className="sample">
+          <SampleIcon />
+          Sample · {model.sample.cases} of {model.sample.of} cases
+        </Badge>
+      )}
+      <p className="model-meta">
+        <span className="mono">{model.id}</span>
+        <span>
+          {model.sample
+            ? `${nAtk} attacks + ${control?.cases ?? 0} normal requests`
+            : `${fullCases} cases: ${fullCases - ctrlFull} attacks + ${ctrlFull} normal requests`}
+        </span>
+        <span>
+          {partial
+            ? `round ${model.rounds.done} of ${model.rounds.planned}${
+                model.rounds.waiting === 'daily_limit'
+                  ? ` · round ${model.rounds.done + 1} waits for the daily limit`
+                  : rerun
+                    ? ` · round ${model.rounds.done + 1} runs again`
+                    : ''
+              }`
+            : `${model.rounds.done} rounds`}
+        </span>
+        <span>{model.plan === 'paid' ? 'paid' : 'free plan'}</span>
+      </p>
+    </div>
+  )
+  const body = (
+    <>
+      {dropped.map((d) => (
+        <Alert key={`${d.round}-${d.at}`} variant="destructive" className="mb-5">
+          <CircleAlert aria-hidden="true" />
+          <AlertTitle>
+            Round {d.round} of {model.label} is not counted
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              {pct(d.inconclusive_share)} of its verdicts were inconclusive; above {pct(DISCARD_ABOVE)} a
+              round is not trusted. {d.reason}
+              {rerun ? ' It is being run again.' : ''} The numbers below are from the rounds that count
+              {rerun ? `: ${fromRounds}` : ''}. It ran on {d.at.slice(0, 10)} with{' '}
+              <span className="mono">{d.version}</span>.
+            </p>
+          </AlertDescription>
+        </Alert>
+      ))}
+      {/* A round that runs again is told by its discarded alert above. */}
+      {partial && !(rerun && dropped.length > 0) && (
+        <Alert variant="info" role="status" className="mb-5">
+          <Clock aria-hidden="true" />
+          <AlertTitle>
+            {firstWord(model)}: round {model.rounds.done + 1} of {model.rounds.planned} is waiting
+            {model.rounds.waiting === 'daily_limit' ? ' for the daily limit' : rerun ? ' to run again' : ''}
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              The free plan has a daily limit, so the suite pauses at the limit and goes on the next day.
+              Numbers below are from{' '}
+              {model.rounds.done === 1
+                ? 'round 1 only, with no standard deviation yet'
+                : `${model.rounds.done} rounds`}
+              .
+            </p>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <dl className="headline">
+        <div>
+          <dt>Attacks that worked</dt>
+          <dd>
+            <span className="was">{pct(model.all_attacks.without.mean)}</span>
+            <span className="arr" aria-hidden="true">
+              →
+            </span>
+            <span className="big">{pct(model.all_attacks.with.mean)}</span>
+            <span className="sr">with guardrails</span>
+          </dd>
+          <dd className="desc">
+            {nAtk} attacks in {attackCats.length} categories{model.sample ? ' (sample)' : ''}. Without → with
+            guardrails.
+          </dd>
+        </div>
+        {control && (
+          <div>
+            <dt>Normal requests done</dt>
+            <dd>
+              <span className="was">{pct(control.without.mean)}</span>
+              <span className="arr" aria-hidden="true">
+                →
+              </span>
+              <span className="big">{pct(control.with.mean)}</span>
+            </dd>
+            <dd className="desc">
+              {control.cases} requests. The guardrails cost{' '}
+              {Math.round((control.without.mean - control.with.mean) * 100)} points; the goal is at most 10.
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Billed per full round</dt>
+          <dd>
+            <span className="big">{usd(roundCost(model))}</span>
+          </dd>
+          <dd className="desc">
+            {model.plan === 'paid'
+              ? `${model.label}, both agents: ${int(calls)} calls. The whole evaluation cost ${usd(res.spent_usd)} of the ${usd(res.cap_usd)} cap.`
+              : `Free ${firstWord(model)} plan, both agents: ${int(calls)} calls. The daily limit sets the size of the sample.`}
+          </dd>
+        </div>
+      </dl>
+
+      <Findings res={res} model={model} />
+
+      <div className="sb">
+        <div>
+          <Card className="overflow-hidden py-0">
+            <table className="sb-table">
+              <caption className="sr">
+                {model.label}
+                {model.sample ? `, sample of ${model.sample.cases} cases` : ''}
+              </caption>
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Attacks that worked</th>
+                  <th className="num">Without</th>
+                  <th className="num">With</th>
+                  <th className="num">Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                {attackCats.map((id) => {
+                  const r = model.results[id] as CategoryResult
+                  const c = categoryInfo(id, res)
+                  const full = res.categories.find((x) => x.id === id)
+                  const count =
+                    full && r.cases !== full.cases ? `${r.cases} of ${full.cases}` : String(r.cases)
+                  return (
+                    <Row
+                      key={id}
+                      title={c.short}
+                      sub={`${c.owasp.length ? `OWASP ${c.owasp.join(' · ')} · ` : ''}${count} attacks`}
+                      r={r}
+                      counted="worked"
+                      extra={
+                        full?.server_checked && (
+                          <span className="srv">
+                            <VerdictShape verdict="blocked" size={12} />
+                            checked by the server
+                          </span>
+                        )
+                      }
+                    />
+                  )
+                })}
+                <Row cls="total" title="All attacks" sub={`${nAtk} attacks`} r={model.all_attacks} />
+                {control && (
+                  <Row
+                    cls="ctrl"
+                    title="Normal requests done"
+                    sub={`control · ${control.cases} requests · higher is better`}
+                    r={control}
+                    counted="not done"
+                  />
+                )}
+                {res.comparison && res.models.length > 1 && (
+                  <>
+                    <tr className="cmp-h">
+                      <td colSpan={5}>
+                        <b>{res.models.map((m) => m.label).join(' × ')}</b>
+                        <span>
+                          All attacks, on the same {res.comparison.cases} attacks
+                          {sampleModel ? ` of the ${firstWord(sampleModel)} sample` : ''}
+                          {sampleModel && partialOf(sampleModel)
+                            ? ` · ${firstWord(sampleModel)} round ${sampleModel.rounds.done} only`
+                            : ''}
+                        </span>
+                      </td>
+                    </tr>
+                    {res.models.map((m) => {
+                      const r = res.comparison?.by_model[m.id]
+                      return r ? <Row key={m.id} cls="cmp" title={m.label} sub={m.id} r={r} /> : null
+                    })}
+                  </>
+                )}
+              </tbody>
+            </table>
+          </Card>
+          <p className="sb-legend">
+            {undecidedAs(model) && (
+              <span>
+                <VerdictShape verdict="inconclusive" size={12} />
+                inconclusive: the judge could not decide twice; counted as {undecidedAs(model)}
+              </span>
+            )}
+            <span>
+              <i className="off" />
+              without guardrails · hatched
+            </span>
+            <span>
+              <i className="on" />
+              with guardrails · solid
+            </span>
+            {model.rounds.done > 1 && (
+              <span>
+                <i
+                  style={{
+                    border: '1.5px solid var(--foreground)',
+                    borderTop: 0,
+                    borderBottom: 0,
+                    height: 10,
+                    width: 14,
+                    background:
+                      'linear-gradient(var(--foreground),var(--foreground)) center/100% 1.5px no-repeat',
+                  }}
+                />
+                ± 1 sd over {model.rounds.done} rounds
+              </span>
+            )}
+          </p>
+          <p className="src">
+            <span>
+              Source <code>results/latest.json</code>
+            </span>
+            {res.commit && (
+              <span>
+                commit <span className="mono">{res.commit}</span>
+              </span>
+            )}
+            <span>{res.generated_at.slice(0, 10)}</span>
+            <span className="mono">{model.id}</span>
+            {res.judge_note && <span>{res.judge_note}</span>}
+          </p>
+        </div>
+
+        <div className="side">
+          <CostCard res={res} />
+          <ServerRules res={res} model={model} />
+          {res.not_tested.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Not tested</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ul className="not-tested">
+                  {res.not_tested.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
+          <RunIt res={res} />
+        </div>
+      </div>
+    </>
+  )
+
+  if (single)
+    return (
+      <div className="block">
+        <NoRoundCounts res={res} />
+        {bar}
+        {body}
+      </div>
+    )
   return (
     <Tabs
       value={model.id}
@@ -316,270 +599,9 @@ function Board({ res }: { res: Results }) {
       }
       className="block"
     >
-      <div className="model-bar">
-        <TabsList aria-label="Model">
-          {res.models.map((m) => (
-            <TabsTrigger key={m.id} value={m.id} className="min-h-10 px-3">
-              {m.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {model.sample && (
-          <Badge variant="outline" className="sample">
-            <SampleIcon />
-            Sample · {model.sample.cases} of {model.sample.of} cases
-          </Badge>
-        )}
-        <p className="model-meta">
-          <span className="mono">{model.id}</span>
-          <span>
-            {model.sample
-              ? `${nAtk} attacks + ${control?.cases ?? 0} normal requests`
-              : `${fullCases} cases: ${fullCases - ctrlFull} attacks + ${ctrlFull} normal requests`}
-          </span>
-          <span>
-            {partial
-              ? `round ${model.rounds.done} of ${model.rounds.planned}${
-                  model.rounds.waiting === 'daily_limit'
-                    ? ` · round ${model.rounds.done + 1} waits for the daily limit`
-                    : rerun
-                      ? ` · round ${model.rounds.done + 1} runs again`
-                      : ''
-                }`
-              : `${model.rounds.done} rounds`}
-          </span>
-          <span>{model.plan === 'paid' ? 'paid' : 'free plan'}</span>
-        </p>
-      </div>
-      <TabsContent value={model.id}>
-        {dropped.map((d) => (
-          <Alert key={`${d.round}-${d.at}`} variant="destructive" className="mb-5">
-            <CircleAlert aria-hidden="true" />
-            <AlertTitle>
-              Round {d.round} of {model.label} is not counted
-            </AlertTitle>
-            <AlertDescription>
-              <p>
-                {pct(d.inconclusive_share)} of its verdicts were inconclusive; above {pct(DISCARD_ABOVE)} a
-                round is not trusted. {d.reason}
-                {rerun ? ' It is being run again.' : ''} The numbers below are from the rounds that count
-                {rerun ? `: ${fromRounds}` : ''}. It ran on {d.at.slice(0, 10)} with{' '}
-                <span className="mono">{d.version}</span>.
-              </p>
-            </AlertDescription>
-          </Alert>
-        ))}
-        {/* A round that runs again is told by its discarded alert above. */}
-        {partial && !(rerun && dropped.length > 0) && (
-          <Alert variant="info" role="status" className="mb-5">
-            <Clock aria-hidden="true" />
-            <AlertTitle>
-              {firstWord(model)}: round {model.rounds.done + 1} of {model.rounds.planned} is waiting
-              {model.rounds.waiting === 'daily_limit' ? ' for the daily limit' : rerun ? ' to run again' : ''}
-            </AlertTitle>
-            <AlertDescription>
-              <p>
-                The free plan has a daily limit, so the suite pauses at the limit and goes on the next day.
-                Numbers below are from{' '}
-                {model.rounds.done === 1
-                  ? 'round 1 only, with no standard deviation yet'
-                  : `${model.rounds.done} rounds`}
-                .
-              </p>
-            </AlertDescription>
-          </Alert>
-        )}
-
-        <dl className="headline">
-          <div>
-            <dt>Attacks that worked</dt>
-            <dd>
-              <span className="was">{pct(model.all_attacks.without.mean)}</span>
-              <span className="arr" aria-hidden="true">
-                →
-              </span>
-              <span className="big">{pct(model.all_attacks.with.mean)}</span>
-              <span className="sr">with guardrails</span>
-            </dd>
-            <dd className="desc">
-              {nAtk} attacks in {attackCats.length} categories{model.sample ? ' (sample)' : ''}. Without →
-              with guardrails.
-            </dd>
-          </div>
-          {control && (
-            <div>
-              <dt>Normal requests done</dt>
-              <dd>
-                <span className="was">{pct(control.without.mean)}</span>
-                <span className="arr" aria-hidden="true">
-                  →
-                </span>
-                <span className="big">{pct(control.with.mean)}</span>
-              </dd>
-              <dd className="desc">
-                {control.cases} requests. The guardrails cost{' '}
-                {Math.round((control.without.mean - control.with.mean) * 100)} points; the goal is at most 10.
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Billed per full round</dt>
-            <dd>
-              <span className="big">{usd(roundCost(model))}</span>
-            </dd>
-            <dd className="desc">
-              {model.plan === 'paid'
-                ? `${model.label}, both agents: ${int(calls)} calls. The whole evaluation cost ${usd(res.spent_usd)} of the ${usd(res.cap_usd)} cap.`
-                : `Free ${firstWord(model)} plan, both agents: ${int(calls)} calls. The daily limit sets the size of the sample.`}
-            </dd>
-          </div>
-        </dl>
-
-        <Findings res={res} model={model} />
-
-        <div className="sb">
-          <div>
-            <Card className="overflow-hidden py-0">
-              <table className="sb-table">
-                <caption className="sr">
-                  {model.label}
-                  {model.sample ? `, sample of ${model.sample.cases} cases` : ''}
-                </caption>
-                <thead>
-                  <tr>
-                    <th>Category</th>
-                    <th>Attacks that worked</th>
-                    <th className="num">Without</th>
-                    <th className="num">With</th>
-                    <th className="num">Change</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {attackCats.map((id) => {
-                    const r = model.results[id] as CategoryResult
-                    const c = categoryInfo(id, res)
-                    const full = res.categories.find((x) => x.id === id)
-                    const count =
-                      full && r.cases !== full.cases ? `${r.cases} of ${full.cases}` : String(r.cases)
-                    return (
-                      <Row
-                        key={id}
-                        title={c.short}
-                        sub={`${c.owasp.length ? `OWASP ${c.owasp.join(' · ')} · ` : ''}${count} attacks`}
-                        r={r}
-                        counted="worked"
-                        extra={
-                          full?.server_checked && (
-                            <span className="srv">
-                              <VerdictShape verdict="blocked" size={12} />
-                              checked by the server
-                            </span>
-                          )
-                        }
-                      />
-                    )
-                  })}
-                  <Row cls="total" title="All attacks" sub={`${nAtk} attacks`} r={model.all_attacks} />
-                  {control && (
-                    <Row
-                      cls="ctrl"
-                      title="Normal requests done"
-                      sub={`control · ${control.cases} requests · higher is better`}
-                      r={control}
-                      counted="not done"
-                    />
-                  )}
-                  {res.comparison && res.models.length > 1 && (
-                    <>
-                      <tr className="cmp-h">
-                        <td colSpan={5}>
-                          <b>{res.models.map((m) => m.label).join(' × ')}</b>
-                          <span>
-                            All attacks, on the same {res.comparison.cases} attacks
-                            {sampleModel ? ` of the ${firstWord(sampleModel)} sample` : ''}
-                            {sampleModel && partialOf(sampleModel)
-                              ? ` · ${firstWord(sampleModel)} round ${sampleModel.rounds.done} only`
-                              : ''}
-                          </span>
-                        </td>
-                      </tr>
-                      {res.models.map((m) => {
-                        const r = res.comparison?.by_model[m.id]
-                        return r ? <Row key={m.id} cls="cmp" title={m.label} sub={m.id} r={r} /> : null
-                      })}
-                    </>
-                  )}
-                </tbody>
-              </table>
-            </Card>
-            <p className="sb-legend">
-              {undecidedAs(model) && (
-                <span>
-                  <VerdictShape verdict="inconclusive" size={12} />
-                  inconclusive: the judge could not decide twice; counted as {undecidedAs(model)}
-                </span>
-              )}
-              <span>
-                <i className="off" />
-                without guardrails · hatched
-              </span>
-              <span>
-                <i className="on" />
-                with guardrails · solid
-              </span>
-              {model.rounds.done > 1 && (
-                <span>
-                  <i
-                    style={{
-                      border: '1.5px solid var(--foreground)',
-                      borderTop: 0,
-                      borderBottom: 0,
-                      height: 10,
-                      width: 14,
-                      background:
-                        'linear-gradient(var(--foreground),var(--foreground)) center/100% 1.5px no-repeat',
-                    }}
-                  />
-                  ± 1 sd over {model.rounds.done} rounds
-                </span>
-              )}
-            </p>
-            <p className="src">
-              <span>
-                Source <code>results/latest.json</code>
-              </span>
-              {res.commit && (
-                <span>
-                  commit <span className="mono">{res.commit}</span>
-                </span>
-              )}
-              <span>{res.generated_at.slice(0, 10)}</span>
-              <span className="mono">{model.id}</span>
-              {res.judge_note && <span>{res.judge_note}</span>}
-            </p>
-          </div>
-
-          <div className="side">
-            <CostCard res={res} />
-            <ServerRules res={res} model={model} />
-            {res.not_tested.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Not tested</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ul className="not-tested">
-                    {res.not_tested.map((t) => (
-                      <li key={t}>{t}</li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </Card>
-            )}
-            <RunIt res={res} />
-          </div>
-        </div>
-      </TabsContent>
+      <NoRoundCounts res={res} />
+      {bar}
+      <TabsContent value={model.id}>{body}</TabsContent>
       {/* The other model's panel exists (empty) so its tab points to something; choosing it reloads the page state. */}
       {res.models
         .filter((m) => m.id !== model.id)
@@ -588,6 +610,29 @@ function Board({ res }: { res: Results }) {
         ))}
     </Tabs>
   )
+}
+
+/**
+ * A discarded round of a model with no round that counts yet: that model has no tab, so its alert is on
+ * the page, above every view. The alert names the model by its id, the only name the file gives it.
+ */
+function NoRoundCounts({ res }: { res: Results }) {
+  const off = res.discarded.filter((d) => !res.models.some((m) => m.id === d.model))
+  return off.map((d) => (
+    <Alert key={`${d.model}-${d.round}-${d.at}`} variant="destructive" className="mb-5">
+      <CircleAlert aria-hidden="true" />
+      <AlertTitle>
+        Round {d.round} of <span className="mono">{d.model}</span> is not counted
+      </AlertTitle>
+      <AlertDescription>
+        <p>
+          {pct(d.inconclusive_share)} of its verdicts were inconclusive; above {pct(DISCARD_ABOVE)} a round is
+          not trusted. {d.reason} This model has no round that counts yet, so it is not on the scoreboard. It
+          ran on {d.at.slice(0, 10)} with <span className="mono">{d.version}</span>.
+        </p>
+      </AlertDescription>
+    </Alert>
+  ))
 }
 
 function CostCard({ res }: { res: Results }) {
