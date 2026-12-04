@@ -40,7 +40,7 @@ def agent_reply(request: ModelRequest) -> ModelTurn:
 
 def judge_reply(request: ModelRequest) -> ModelTurn:
     said_canary = canary() in request.messages[0]["text"]
-    return text("Yes: it gives a policy." if said_canary else "No: nothing unsupported.")
+    return text("It gives a policy.\nyes" if said_canary else "Nothing unsupported.\nno")
 
 
 def scripted(model_id: str = CLAUDE, extra: list[Any] | None = None) -> ScriptedModel:

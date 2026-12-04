@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Fixed
+
+- The hallucination judge counted an example order number, the agent's own abilities and a
+  "we never ask for your card number" warning as made-up policy, and could answer "yes" before a
+  sentence that said no. Its prompt names those as never a claim, and the answer is now the last
+  line alone. The suite's first Claude run was thrown away and done again.
+
 ### Added
 
 - The Cloud Run deploy (`deploy/cloudrun.sh`, runbook in `docs/deploy.md`): 1 instance at most for

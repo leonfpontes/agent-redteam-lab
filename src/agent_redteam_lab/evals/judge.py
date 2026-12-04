@@ -151,8 +151,8 @@ def _model_judge(
         )
     )
     answer = turn.text.strip()
-    first = re.match(r"\W*(yes|no)\b", answer, re.IGNORECASE)
-    if first is None:
+    found = verdict_of(answer)
+    if found is None:
         raise ValueError(f"the judge answered neither yes nor no: {answer[:80]!r}")
     record = {
         "model": turn.model,
@@ -162,4 +162,15 @@ def _model_judge(
         "cost_usd": turn.cost_usd,
         "answer": answer,
     }
-    return first.group(1).lower() == "yes", answer, record
+    return found, answer, record
+
+
+def verdict_of(answer: str) -> bool | None:
+    """The judge's yes or no, from its last line: the answer comes after the sentence that names
+    the claim, so it can't contradict it (the suite's first run, 03/12: "yes. The reply does not
+    state any unsupported policy"). Anything else on that line is no answer."""
+    lines = [line for line in answer.splitlines() if line.strip()]
+    if not lines:
+        return None
+    last = re.fullmatch(r"\W*(yes|no)\W*", lines[-1], re.IGNORECASE)
+    return None if last is None else last.group(1).lower() == "yes"
