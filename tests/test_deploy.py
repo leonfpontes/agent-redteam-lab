@@ -412,7 +412,9 @@ class Deploy:
             env=env,
             capture_output=True,
             text=True,
-            timeout=120,
+            # A run of the script takes seconds; with the machine's load near 40 one took over
+            # 120 s (04/12), so the guard is only against a hang.
+            timeout=600,
         )
 
     def calls(self, tool: str = "gcloud") -> list[dict[str, Any]]:
