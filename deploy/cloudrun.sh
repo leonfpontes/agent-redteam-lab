@@ -133,9 +133,15 @@ do_secret() {
     --member "serviceAccount:$run_email" --role roles/secretmanager.secretAccessor --quiet >/dev/null
 }
 
+# The commit is read once: a teammate's commit during a run must not change what is built or
+# deployed (first real deploy, 04/12: the build pushed one tag and the deploy looked for another).
+commit=""
+pin() { [ -n "$commit" ] || commit="$(git -C "$root" rev-parse --short=12 HEAD)"; }
+
 do_build() {
   [ -z "$(git -C "$root" status --porcelain)" ] || die "commit first: only committed code is deployed"
-  tag="$(git -C "$root" rev-parse --short=12 HEAD)"
+  pin
+  tag="$commit"
   step "repository $REPOSITORY"
   if ! g artifacts repositories describe "$REPOSITORY" --location "$REGION" --format 'value(name)' >/dev/null 2>&1; then
     g artifacts repositories create "$REPOSITORY" --repository-format docker --location "$REGION" --quiet
@@ -145,11 +151,17 @@ do_build() {
     --policy "$here/cleanup-policy.json" --no-dry-run --quiet >/dev/null
   step "image $image:$tag"
   g auth print-access-token | docker login -u oauth2accesstoken --password-stdin "https://${REGION}-docker.pkg.dev" >/dev/null
-  docker buildx build --platform linux/amd64 --provenance=false -t "$image:$tag" --push "$root"
+  # The image comes from the pinned commit's files, never from the folder teammates work in.
+  src="$CLOUDSDK_CONFIG/src"
+  mkdir -p "$src"
+  git -C "$root" archive "$commit" | tar -x -C "$src"
+  docker buildx build --platform linux/amd64 --provenance=false -t "$image:$tag" --push "$src"
+  rm -rf "$src"
 }
 
 digest() {
-  tag="$(git -C "$root" rev-parse --short=12 HEAD)"
+  pin
+  tag="$commit"
   sha="$(g artifacts docker images describe "$image:$tag" --format 'value(image_summary.digest)')"
   [ -n "$sha" ] || die "no image for $tag: run build first"
   echo "$image@$sha"

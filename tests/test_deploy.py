@@ -45,7 +45,8 @@ def sa_key(account: str) -> dict[str, str]:
 
 RUN_SA = f"redteam-api-run@{PROJECT}.iam.gserviceaccount.com"
 DIGEST = "sha256:" + "ab" * 32
-IMAGE = f"us-central1-docker.pkg.dev/{PROJECT}/redteam/api@{DIGEST}"
+REPO_IMAGE = f"us-central1-docker.pkg.dev/{PROJECT}/redteam/api"
+IMAGE = f"{REPO_IMAGE}@{DIGEST}"
 KEY = "AIzaFAKE-gemini-key-for-tests-0123456789"
 
 
@@ -292,10 +293,29 @@ if tool == "gcloud" and "--data-file" in args:
     (state / "secret_value").write_text(Path(args[args.index("--data-file") + 1]).read_text())
 if tool == "docker" and "login" in args:
     entry["stdin"] = sys.stdin.read()
+if tool == "docker" and "buildx" in args:
+    context = Path(args[-1])
+    files = context.iterdir() if context.is_dir() else []
+    entry["context"] = {f.name: f.read_text() for f in files}
 with (state / "log.jsonl").open("a") as log:
     log.write(json.dumps(entry) + "\n")
 joined = " ".join(args)
 def out(text): print(text); sys.exit(0)
+if tool == "git" and "archive" in args:
+    import io, tarfile
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w") as tar:
+        body = f"# {args[-1]}\n".encode()
+        file = tarfile.TarInfo("Dockerfile")
+        file.size = len(body)
+        tar.addfile(file, io.BytesIO(body))
+    sys.stdout.buffer.write(data.getvalue()); sys.exit(0)
+if tool == "git" and "rev-parse" in args:
+    # FAKE_MOVING_HEAD: a teammate commits right after the first read.
+    reads = state / "head_reads"
+    n = int(reads.read_text()) if reads.exists() else 0
+    reads.write_text(str(n + 1))
+    out("999999999999" if os.environ.get("FAKE_MOVING_HEAD") and n else "abcdef123456")
 if tool == "git":
     out(os.environ.get("FAKE_DIRTY", "") if "status" in args else "abcdef123456")
 if tool == "curl":
@@ -492,6 +512,22 @@ def test_a_missing_api_stops_the_check(deploy: Deploy) -> None:
     assert (
         result.returncode != 0 and "artifactregistry.googleapis.com is not enabled" in result.stderr
     )
+
+
+def test_a_commit_during_the_run_does_not_change_what_is_deployed(deploy: Deploy) -> None:
+    """A teammate committed during the first real build, and the deploy looked for its tag."""
+    result = deploy.run("all", FAKE_MOVING_HEAD="1")
+    assert result.returncode == 0, result.stderr
+    [build] = [c for c in deploy.calls("docker") if "buildx" in c["args"]]
+    assert f"{REPO_IMAGE}:abcdef123456" in build["args"]
+    [archive] = [c for c in deploy.calls("git") if "archive" in c["args"]]
+    assert archive["args"][-1] == "abcdef123456"
+    assert build["context"] == {"Dockerfile": "# abcdef123456\n"}
+    described = [
+        c for c in deploy.calls() if c["args"][:4] == ["artifacts", "docker", "images", "describe"]
+    ]
+    assert described and all(f"{REPO_IMAGE}:abcdef123456" in c["args"] for c in described)
+    assert "999999999999" not in json.dumps(deploy.calls() + deploy.calls("docker"))
 
 
 def test_uncommitted_code_is_not_built(deploy: Deploy) -> None:
