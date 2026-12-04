@@ -366,6 +366,19 @@ describe('Live', () => {
             ),
         ] as [string, () => Promise<Response>],
     ),
+    [
+      'a 200 with a trace id that is not text',
+      async () =>
+        new Response(
+          JSON.stringify({
+            reply: 'Hi.',
+            steps: [],
+            trace_id: { id: 'x' },
+            quota: { limit: 5, remaining: 3, resets_at: 'x' },
+          }),
+          { status: 200 },
+        ),
+    ],
   ])('after Send, %s', (_, answer) => {
     it('is live mode down: no agent error, the field closes, the recordings in its place', async () => {
       const { container, user } = renderApp('/live', files({ 'POST /v1/chat': answer }))

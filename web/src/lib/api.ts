@@ -119,6 +119,8 @@ function isReply(b: object): b is ChatReply {
   const q = r.quota as Partial<Quota> | null | undefined
   return (
     typeof r.reply === 'string' &&
+    // drawn as text in the trace's header: an object there broke the page
+    (r.trace_id === undefined || r.trace_id === null || typeof r.trace_id === 'string') &&
     Array.isArray(r.steps) &&
     r.steps.every(isStep) &&
     typeof q === 'object' &&
