@@ -206,9 +206,13 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-/* A model id or version in a sentence never breaks at its hyphens ("claude-" / "haiku-5-5"). */
+/* A model id or version in a sentence moves to the next line whole instead of breaking at a hyphen
+   ("claude-" / "haiku-5-5"). Only one longer than a whole line breaks, so a phone never scrolls
+   sideways (an inline-block is one piece in the line; max-width keeps it inside its box). */
 .mono.id {
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .dim {
   color: var(--muted-foreground);

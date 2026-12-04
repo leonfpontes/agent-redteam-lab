@@ -72,6 +72,47 @@ test('no page scrolls sideways', async ({ page }) => {
   }
 })
 
+test('a long model id or version in a discarded alert stays inside the screen', async ({ page }) => {
+  // Longer than a phone's line: it may break, but the page never widens.
+  const long = 'gemini-3.5-flash-lite-preview-2026-12-04-experimental-build-0042'
+  await page.route('**/data/results/latest.json', async (r) => {
+    const res = (await (await r.fetch()).json()) as { models: { id: string }[]; discarded: unknown[] }
+    const own = res.models[0]!.id
+    res.discarded = [
+      {
+        model: long,
+        version: long,
+        round: 1,
+        at: '2030-01-02T10:00:00Z',
+        inconclusive_share: 0.07,
+        reason: 'x.',
+      },
+      {
+        model: own,
+        version: `${own}-${long}`,
+        round: 2,
+        at: '2030-01-02T10:00:00Z',
+        inconclusive_share: 0.07,
+        reason: 'x.',
+      },
+    ]
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(res) })
+  })
+  await page.goto('/scoreboard')
+  await expect(page.getByRole('alert')).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready)
+  const device = page.viewportSize()!.width
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(device)
+  // a short id still moves whole: none of the ids that fit on a line is split
+  const split = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[role=alert] .mono.id')]
+      .filter((e) => e.getBoundingClientRect().width < (e.parentElement?.clientWidth ?? 0) - 1)
+      .filter((e) => e.getClientRects().length > 1 || e.getBoundingClientRect().height > 30)
+      .map((e) => e.textContent),
+  )
+  expect(split).toEqual([])
+})
+
 test('on a phone, every control is at least 44 px tall', async ({ page }, info) => {
   test.skip(info.project.name !== 'phone', 'touch targets')
   for (const path of PAGES) {
