@@ -21,6 +21,11 @@ MAX_MESSAGE_CHARS = 500
 
 log = logging.getLogger("agent_redteam_lab.api")
 
+MODEL_OUT = (
+    "Live mode is paused until midnight Pacific time: the model's free quota for today is used "
+    "up, so your message was not counted. The recorded attacks still work."
+)
+
 
 def _rate_limit(error: BaseException) -> BaseException | None:
     """The model's 429 (``ModelRateLimited``, matched by its ``kind`` so the API doesn't import
@@ -141,6 +146,8 @@ def _limited(decision: Decision) -> ApiError:
             "the trace of every step."
         )
         return ApiError(429, "visitor_limit", message, headers)
+    if decision.blocked == "model":
+        return ApiError(503, "model_daily_quota", MODEL_OUT, headers)
     message = (
         "Live mode is paused for everyone until midnight Pacific time. The demo runs on a free "
         "model plan with a daily limit for the whole site, and today's is used up. The recorded "
@@ -175,13 +182,10 @@ def router(live: Live) -> APIRouter:
         except Exception as error:
             live.limiter.give_back(visitor, decision.quota.resets_at)
             if agent_failed("chat", error):
-                message = (
-                    "Live mode is paused until midnight Pacific time: the model's free quota for "
-                    "today is used up, so your message was not counted. The recorded attacks "
-                    "still work."
-                )
+                # Everyone waits for midnight now, without another call to the model.
+                live.limiter.model_out(decision.quota.resets_at)
                 headers = {"Retry-After": str(decision.quota.retry_after)}
-                return error_response(503, "model_daily_quota", message, headers)
+                return error_response(503, "model_daily_quota", MODEL_OUT, headers)
             message = (
                 "The live agent did not answer, so your message was not counted. Try again in a "
                 "minute, or open the recorded attacks."

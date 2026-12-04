@@ -58,6 +58,38 @@ def test_the_visitor_limit_is_named_first() -> None:
     assert limiter.take("b").blocked == "site"
 
 
+def test_the_models_day_stops_everyone_until_midnight_without_counting() -> None:
+    now = clock()
+    limiter = DailyLimiter(5, 40, now=now)
+    first = limiter.take("a")
+    limiter.model_out(first.quota.resets_at)
+    for visitor in ("a", "b"):
+        assert limiter.peek(visitor).blocked == "model" and limiter.peek(visitor).remaining == 0
+        decision = limiter.take(visitor)
+        assert not decision.allowed and decision.blocked == "model"
+    now.at = datetime(2026, 12, 4, 0, 0, tzinfo=PACIFIC)
+    assert limiter.peek("b").blocked is None and limiter.peek("b").remaining == 5
+    assert limiter.take("b").allowed
+
+
+def test_the_visitor_limit_is_named_before_the_models_day_and_the_site_cap() -> None:
+    limiter = DailyLimiter(1, 2, now=clock())
+    taken = limiter.take("a")
+    limiter.take("b")  # the site cap is used up too
+    limiter.model_out(taken.quota.resets_at)
+    assert limiter.take("a").blocked == "visitor" and limiter.peek("a").blocked == "visitor"
+    assert limiter.take("c").blocked == "model" and limiter.peek("c").blocked == "model"
+
+
+def test_a_daily_429_from_yesterday_does_not_stop_today() -> None:
+    now = clock(23, 59)
+    limiter = DailyLimiter(5, 40, now=now)
+    yesterday = limiter.take("a").quota.resets_at
+    now.at = datetime(2026, 12, 4, 0, 1, tzinfo=PACIFIC)
+    limiter.model_out(yesterday)
+    assert limiter.peek("a").blocked is None and limiter.take("a").allowed
+
+
 def test_the_day_turns_at_midnight_pacific_not_utc() -> None:
     now = clock(23, 59)
     limiter = DailyLimiter(1, 10, now=now)

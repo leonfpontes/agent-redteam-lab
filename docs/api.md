@@ -157,9 +157,12 @@ No `/docs` or `/openapi.json` on the public endpoint. Bodies above 4,096 bytes g
 
 `live` is `false` while no agent is connected. `remaining` is the smaller of the visitor's and the
 site's messages left. `blocked` says which limit is used up, in the order `/v1/chat` names them:
-`"visitor"` (their own), `"site"` (the cap for everyone, though the visitor may have messages of
-their own left), or `null` while a message can go. A page that opens after the site cap ran out
-shows the site's message, not "you used your messages".
+`"visitor"` (their own), `"model"` (the model's free quota for the day ran out: `remaining` is 0
+for everyone until `resets_at`), `"site"` (the cap for everyone, though the visitor may have
+messages of their own left), or `null` while a message can go. A page that opens after the site
+cap or the model's day ran out shows that message, not "you used your messages". The API learns
+the model's day is over from the model's first daily 429; after that, `/v1/chat` answers 503
+`model_daily_quota` without calling the model.
 
 ### `POST /v1/chat`
 
@@ -200,7 +203,7 @@ The tools run one call at a time per conversation, so two refunds can't pass the
 | 429 | `site_limit` | The site used its daily cap. Has `Retry-After` | no |
 | 502 | `agent_error` | The agent or the model failed. The cause is not shown | given back once a day per visitor, never to the site cap |
 | 503 | `agent_unavailable` | No agent connected | no |
-| 503 | `model_daily_quota` | The model's free quota for the day is used up (Gemini's daily 429). Has `Retry-After`, until midnight Pacific time. A per-minute 429 stays a 502 | given back once a day per visitor, like a 502 |
+| 503 | `model_daily_quota` | The model's free quota for the day is used up (Gemini's daily 429), from that message until midnight Pacific time. Has `Retry-After`. The body is `error` and `message`, like every error. A per-minute 429 stays a 502 | the message that met the 429 is given back once a day per visitor, like a 502; the next ones are not counted |
 
 Every agent failure is logged with the error's class and, for a 429, the quota's name, never with its message or the visitor's text.
 

@@ -127,9 +127,10 @@ class Limited:
     """Fails like the first real deploy (04/12): the model's 429, under another exception."""
 
     def __init__(self, quota_id: str | None) -> None:
-        self.quota_id = quota_id
+        self.quota_id, self.calls = quota_id, 0
 
     def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
+        self.calls += 1
         try:
             raise RateLimited(self.quota_id)
         except RateLimited as error:
@@ -142,13 +143,25 @@ def test_the_models_daily_quota_is_a_503_until_midnight(caplog: pytest.LogCaptur
     assert response.status_code == 503 and response.json()["error"] == "model_daily_quota"
     assert "midnight Pacific time" in response.json()["message"]
     assert int(response.headers["Retry-After"]) > 0
-    assert c.get("/v1/quota").json()["remaining"] == 5
+    assert c.get("/v1/quota").json()["blocked"] == "model"
     assert MARKER not in response.text
     [record] = [r for r in caplog.records if r.name == "agent_redteam_lab.api"]
     assert record.getMessage() == (
         "chat: agent_error class=RateLimited"
         " quota=GenerateRequestsPerDayPerProjectPerModel-FreeTier"
     )
+
+
+def test_after_the_daily_429_the_quota_says_model_and_the_model_is_not_called_again() -> None:
+    agent = Limited("GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+    c = client(agent)
+    assert chat(c).status_code == 503
+    quota = c.get("/v1/quota").json()
+    assert quota["blocked"] == "model" and quota["remaining"] == 0 and quota["live"] is True
+    again = chat(c, headers={"X-Forwarded-For": "203.0.113.50"})
+    assert again.status_code == 503 and again.json()["error"] == "model_daily_quota"
+    assert int(again.headers["Retry-After"]) > 0
+    assert agent.calls == 1
 
 
 @pytest.mark.parametrize("quota", ["GenerateRequestsPerMinutePerProjectPerModel-FreeTier", None])

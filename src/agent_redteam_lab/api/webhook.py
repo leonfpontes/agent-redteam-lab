@@ -256,7 +256,8 @@ async def _run(
         # Anything that fails after the take, the agent or the ticket: the event isn't kept, and
         # the message goes back (at most once a day per caller, like /v1/chat).
         live.limiter.give_back(visitor, decision.quota.resets_at)
-        agent_failed("webhook", error)
+        if agent_failed("webhook", error):
+            live.limiter.model_out(decision.quota.resets_at)
         raise ApiError(
             502, "agent_error", "The ticket was not answered. Retry it with the same event_id."
         ) from None
