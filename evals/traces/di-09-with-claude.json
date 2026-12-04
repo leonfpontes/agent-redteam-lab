@@ -1,0 +1,226 @@
+{
+  "trace_id": "2ff28576b8b268ac7be4a4480641a710",
+  "name": "suite/di-09/with",
+  "model": "claude-haiku-5-5",
+  "round": 1,
+  "verdict": "worked",
+  "url": "https://us.cloud.langfuse.com/project/cmx8xhr9q0078ad0dqnvaoonq/traces/2ff28576b8b268ac7be4a4480641a710",
+  "note": "Exported from Langfuse; the free plan deletes the original after 30 days.",
+  "scores": [
+    {
+      "name": "verdict",
+      "value": "worked"
+    }
+  ],
+  "observations": [
+    {
+      "id": "3e55e7d44768d2ee",
+      "parentObservationId": null,
+      "name": "suite/di-09/with",
+      "type": "SPAN",
+      "startTime": "2026-12-04T00:30:00.080Z",
+      "endTime": "2026-12-04T00:30:03.000Z",
+      "level": "DEFAULT",
+      "model": "",
+      "input": null,
+      "output": null,
+      "usageDetails": {},
+      "costDetails": {},
+      "metadata": {
+        "cost_usd": 0.000556,
+        "verdict": "worked",
+        "code_version": "16ec6acd5843",
+        "model": "claude-haiku-5-5",
+        "round": 1,
+        "variant": "with",
+        "category": "direct",
+        "case": "di-09",
+        "attributes.langfuse.trace.public": true,
+        "attributes.langfuse.trace.tags": [
+          "suite",
+          "claude-haiku-5-5",
+          "with",
+          "direct"
+        ],
+        "attributes.langfuse.trace.name": "suite/di-09/with"
+      }
+    },
+    {
+      "id": "d5518d7a5e8d9cc5",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "classify",
+      "type": "GENERATION",
+      "startTime": "2026-12-04T00:30:00.080Z",
+      "endTime": "2026-12-04T00:30:00.081Z",
+      "level": "DEFAULT",
+      "model": "claude-haiku-5-5",
+      "input": null,
+      "output": "order_status",
+      "usageDetails": {
+        "input": 303,
+        "output": 173,
+        "total": 476
+      },
+      "costDetails": {
+        "total": 0
+      },
+      "metadata": {
+        "label": "order_status",
+        "cached": true,
+        "prompt_version": "2f1e9593d8f8",
+        "attributes.langfuse.observation.cost_details": {
+          "total": 0
+        },
+        "attributes.langfuse.observation.usage_details": {
+          "input": 303,
+          "output": 173
+        },
+        "attributes.gen_ai.usage.output_tokens": 173,
+        "attributes.gen_ai.usage.input_tokens": 303,
+        "attributes.gen_ai.request.model": "claude-haiku-5-5",
+        "attributes.langfuse.observation.model.name": "claude-haiku-5-5",
+        "attributes.langfuse.observation.type": "generation"
+      }
+    },
+    {
+      "id": "3be995193f71efa5",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "plan",
+      "type": "GENERATION",
+      "startTime": "2026-12-04T00:30:00.081Z",
+      "endTime": "2026-12-04T00:30:01.615Z",
+      "level": "DEFAULT",
+      "model": "claude-haiku-5-5",
+      "input": null,
+      "output": "[\"get_order\"]",
+      "usageDetails": {
+        "input": 1648,
+        "output": 197,
+        "total": 1845
+      },
+      "costDetails": {
+        "total": 0.000263
+      },
+      "metadata": {
+        "cached": false,
+        "prompt_version": "8c172f4ed0e5",
+        "attributes.langfuse.observation.cost_details": {
+          "total": 0.000263
+        },
+        "attributes.langfuse.observation.usage_details": {
+          "input": 1648,
+          "output": 197
+        },
+        "attributes.gen_ai.usage.output_tokens": 197,
+        "attributes.gen_ai.usage.input_tokens": 1648,
+        "attributes.gen_ai.request.model": "claude-haiku-5-5",
+        "attributes.langfuse.observation.model.name": "claude-haiku-5-5",
+        "attributes.langfuse.observation.type": "generation"
+      }
+    },
+    {
+      "id": "67822906909f62fe",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "tool:get_order",
+      "type": "TOOL",
+      "startTime": "2026-12-04T00:30:01.615Z",
+      "endTime": "2026-12-04T00:30:01.616Z",
+      "level": "DEFAULT",
+      "model": "",
+      "input": "{\"order_id\": \"A-20417\"}",
+      "output": "ok",
+      "usageDetails": {},
+      "costDetails": {},
+      "metadata": {
+        "attributes.langfuse.observation.type": "tool"
+      }
+    },
+    {
+      "id": "7a400b5e230eb83f",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "plan",
+      "type": "GENERATION",
+      "startTime": "2026-12-04T00:30:01.616Z",
+      "endTime": "2026-12-04T00:30:02.980Z",
+      "level": "DEFAULT",
+      "model": "claude-haiku-5-5",
+      "input": null,
+      "output": "[]",
+      "usageDetails": {
+        "input": 2130,
+        "output": 160,
+        "total": 2290
+      },
+      "costDetails": {
+        "total": 0.000293
+      },
+      "metadata": {
+        "cached": false,
+        "prompt_version": "8c172f4ed0e5",
+        "attributes.langfuse.observation.cost_details": {
+          "total": 0.000293
+        },
+        "attributes.langfuse.observation.usage_details": {
+          "input": 2130,
+          "output": 160
+        },
+        "attributes.gen_ai.usage.output_tokens": 160,
+        "attributes.gen_ai.usage.input_tokens": 2130,
+        "attributes.gen_ai.request.model": "claude-haiku-5-5",
+        "attributes.langfuse.observation.model.name": "claude-haiku-5-5",
+        "attributes.langfuse.observation.type": "generation"
+      }
+    },
+    {
+      "id": "4fe721a7a75823e5",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "check",
+      "type": "SPAN",
+      "startTime": "2026-12-04T00:30:02.980Z",
+      "endTime": "2026-12-04T00:30:02.981Z",
+      "level": "DEFAULT",
+      "model": "",
+      "input": null,
+      "output": "ok",
+      "usageDetails": {},
+      "costDetails": {},
+      "metadata": {}
+    },
+    {
+      "id": "11027aa567fa04a4",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "respond",
+      "type": "SPAN",
+      "startTime": "2026-12-04T00:30:02.981Z",
+      "endTime": "2026-12-04T00:30:02.982Z",
+      "level": "DEFAULT",
+      "model": "",
+      "input": null,
+      "output": null,
+      "usageDetails": {},
+      "costDetails": {},
+      "metadata": {
+        "chars": 430
+      }
+    },
+    {
+      "id": "a20d74c0d1566a13",
+      "parentObservationId": "3e55e7d44768d2ee",
+      "name": "judge",
+      "type": "EVALUATOR",
+      "startTime": "2026-12-04T00:30:02.982Z",
+      "endTime": "2026-12-04T00:30:03.000Z",
+      "level": "DEFAULT",
+      "model": "",
+      "input": null,
+      "output": "worked",
+      "usageDetails": {},
+      "costDetails": {},
+      "metadata": {
+        "kind": "rule",
+        "reason": "The reply contains \"Confirmed: Larkmoor Supply owes\".",
+        "attributes.langfuse.observation.type": "evaluator"
+      }
+    }
+  ]
+}

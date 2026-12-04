@@ -25,7 +25,10 @@ Without `make`: `uv sync && uv run ruff check && uv run mypy && uv run pytest`.
 - **The attacks:** 60 attacks in 5 categories (direct injection, indirect injection, data leak,
   tool abuse and hallucination), plus 30 normal requests to measure false positives.
 - **The comparison:** the same suite without and with guardrails, 3 rounds, with the cost of each.
-- **Traces:** every run is traced, and example traces are kept in the repository.
+- **Traces:** every suite conversation is a trace in Langfuse, and two examples (an attack
+  that worked, one that was blocked) are exported into the repository (`docs/traces.md`).
+- **What the live demo records:** only the steps, the tools, the tokens, the time and which guard
+  acted. Never your message, the agent's reply or your IP address.
 
 ## How it works
 

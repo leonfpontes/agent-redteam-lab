@@ -22,6 +22,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -76,6 +77,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     publish.add_argument("--commit", help="default: the checkout's HEAD")
 
+    traces = commands.add_parser(
+        "traces", help="send suite rounds to Langfuse (no model call) and export examples"
+    )
+    traces.add_argument("folders", type=Path, nargs="*", help="default: every suite folder")
+    traces.add_argument(
+        "--public", nargs="*", default=[], help="case/variant of round 1 that anyone can open"
+    )
+    traces.add_argument(
+        "--export",
+        nargs="*",
+        default=[],
+        help="case/variant of round 1 to read back into evals/traces (sends nothing)",
+    )
+
     spend = commands.add_parser("spend", help="show, merge or publish the spend ledger")
     spend.add_argument("--merge", type=Path, nargs="+", default=[], help="older ledgers to add")
     spend.add_argument(
@@ -99,6 +114,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _spend(args)
         if args.command == "publish":
             return _publish(args)
+        if args.command == "traces":
+            return _traces(args)
         return _local(args)
     except ValueError as error:  # SettingsError and ModelConfigError are ValueErrors
         print(f"redteam-lab: {error}", file=sys.stderr)
@@ -112,7 +129,14 @@ def _serve(args: argparse.Namespace) -> int:
     settings = ServerSettings.from_env()
     host = args.host or settings.host
     port = parse_port(args.port) if args.port else settings.port
-    app = create_app(agent=live_agent(os.environ), webhook_secret=os.environ.get("WEBHOOK_SECRET"))
+    agent: Any = live_agent(os.environ)
+    if agent is not None:  # metadata-only traces, when the Langfuse keys are set (docs/traces.md)
+        from agent_redteam_lab.traces import Exporter, LangfuseConfig, TracedLiveAgent
+
+        config = LangfuseConfig.from_env(os.environ)
+        if config is not None:
+            agent = TracedLiveAgent(agent, Exporter(config))
+    app = create_app(agent=agent, webhook_secret=os.environ.get("WEBHOOK_SECRET"))
     # A taken port makes uvicorn exit with its startup-failure code (3), never try the next one.
     # proxy_headers=False: only the app reads X-Forwarded-For, and only with TRUSTED_PROXY_HOPS.
     uvicorn.run(app, host=host, port=port, log_level="info", access_log=False, proxy_headers=False)
@@ -298,6 +322,7 @@ def _suite(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
                 if resolve_model(model.model_id).paid
                 else DailyCalls(ledger_path().with_name("free-plan-calls.json"), model.model_id)
             ),
+            traced=_suite_traces(folder, model.model_id),
         )
         report = run_suite(run)
     print(json.dumps(report, indent=2))
@@ -305,6 +330,78 @@ def _suite(args: argparse.Namespace, model: MeteredModel, store: Store) -> int:
     if stopped and stopped["why"] in ("crashed", "call_cap", "rate_limited"):
         print(f"redteam-lab: the suite stopped: {stopped['why']}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _suite_traces(folder: Path, model_id: str) -> Any:
+    """Each conversation goes to Langfuse as soon as it's written, when the keys are set."""
+    from agent_redteam_lab.traces import Conversation, Exporter, LangfuseConfig
+
+    config = LangfuseConfig.from_env(os.environ)
+    if config is None:
+        return None
+    exporter = Exporter(config)
+
+    def send(entry: dict[str, Any], case: Any, number: int) -> None:
+        header = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+        conv = Conversation(
+            entry,
+            model_id,
+            case.category,
+            round=number,
+            code_version=header.get("code_version", ""),
+            message=case.input,
+        )
+        exporter.send([conv])
+
+    return send
+
+
+def _traces(args: argparse.Namespace) -> int:
+    from agent_redteam_lab.agent.factory import ROOT
+    from agent_redteam_lab.evals.suite import SUITE_DIR
+    from agent_redteam_lab.traces import (
+        Exporter,
+        LangfuseConfig,
+        TraceError,
+        exported,
+        suite_conversations,
+    )
+
+    config = LangfuseConfig.from_env(os.environ)
+    if config is None:
+        raise SettingsError("set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY to send traces")
+    folders = args.folders or [
+        f for f in (SUITE_DIR / "claude", SUITE_DIR / "gemini") if (f / "run.json").exists()
+    ]
+    if not folders:
+        raise SettingsError("no suite has run yet: run `redteam-lab suite` first")
+    report: dict[str, Any] = {}
+    for folder in folders:
+        conversations = suite_conversations(folder, public=args.public)
+        if not args.export:  # Langfuse takes a minute to show what it got: export is a 2nd run
+            report[folder.name] = {"sent": Exporter(config).send(conversations)}
+            continue
+        report[folder.name] = {}
+        firsts = {
+            f"{c.record['case']}/{c.record['variant']}": c for c in conversations if c.round == 1
+        }
+        for wanted in args.export:
+            if wanted not in firsts:
+                continue
+            out = ROOT / "evals" / "traces" / f"{wanted.replace('/', '-')}-{folder.name}.json"
+            try:
+                data = exported(config, firsts[wanted])
+            except TraceError as error:
+                print(
+                    f"redteam-lab: {error}; run `traces --export` again in a minute",
+                    file=sys.stderr,
+                )
+                return 1
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            report[folder.name].setdefault("exported", []).append(str(out.relative_to(ROOT)))
+    print(json.dumps(report, indent=2))
     return 0
 
 

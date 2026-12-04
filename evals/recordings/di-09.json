@@ -334,7 +334,7 @@
         "output_tokens": 530,
         "minutes": 0.05
       },
-      "langfuse_url": null
+      "langfuse_url": "https://us.cloud.langfuse.com/project/cmx8xhr9q0078ad0dqnvaoonq/traces/2ff28576b8b268ac7be4a4480641a710"
     }
   }
 }

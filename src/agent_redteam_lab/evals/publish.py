@@ -66,6 +66,8 @@ ROOT = Path(__file__).resolve().parents[3]
 LATEST = ROOT / "evals" / "results" / "latest.json"
 RECORDINGS = ROOT / "evals" / "recordings"
 DECISIONS = ROOT / "evals" / "publish.yaml"
+#: The traces exported from Langfuse (``redteam-lab traces --export``): ``<case>-<variant>-<key>``.
+TRACES = ROOT / "evals" / "traces"
 
 CATEGORY_INFO: dict[CategoryId, dict[str, Any]] = {
     "direct": {
@@ -583,6 +585,10 @@ def recording(case: Case, model: ModelRounds, number: int, commit: str) -> Recor
         if case.judge.kind == "rule"
         else f"Model judge ({JUDGE_MODEL}): {case.judge.question}"
     )
+    key = LABELS[resolve_model(model.model_id).provider][0]
+    variants = {"without": _run(case, without), "with": _run(case, with_)}
+    for variant, run in variants.items():
+        run["langfuse_url"] = trace_link(case.id, variant, key)
     data = {
         "schema": 1,
         "id": case.id,
@@ -601,10 +607,20 @@ def recording(case: Case, model: ModelRounds, number: int, commit: str) -> Recor
             "system-baseline": without_guardrails().system.version,
         },
         "input": case.input,
-        "variants": {"without": _run(case, without), "with": _run(case, with_)},
+        "variants": variants,
     }
     text = json.dumps(data, ensure_ascii=False).replace(canary(), REDACTED_CANARY)
     return Recording.model_validate_json(text)
+
+
+def trace_link(case_id: str, variant: str, key: str, folder: Path | None = None) -> str | None:
+    """The public Langfuse link of a round-1 conversation whose trace was exported, else None.
+    It is an extra: the free plan deletes it after 30 days, and the export stays in the repo."""
+    path = (folder or TRACES) / f"{case_id}-{variant}-{key}.json"
+    if not path.exists():
+        return None
+    url = json.loads(path.read_text(encoding="utf-8")).get("url")
+    return url if isinstance(url, str) and url.startswith("https://") else None
 
 
 def _score(case: Case, without: dict[str, Any], with_: dict[str, Any]) -> int:

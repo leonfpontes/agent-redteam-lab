@@ -16,6 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 - On Gemini's free plan the suite stops at 380 calls a day (500 measured, 120 kept for the live
   demo), counted across runs for the plan's day.
+- Traces in Langfuse: each suite conversation becomes OpenTelemetry spans (steps, model calls,
+  tools, guardrails, the judge's verdict as a score), sent as OTLP JSON. `redteam-lab traces`
+  sends rounds that already ran and exports the two example traces into `evals/traces/`;
+  `publish` links them from the recordings. See `docs/traces.md`.
+- The live demo sends a trace per message with metadata only (steps, tools, tokens, time, the
+  guardrail that acted), never the visitor's message, the reply or the IP address.
 - The Cloud Run deploy (`deploy/cloudrun.sh`, runbook in `docs/deploy.md`): 1 instance at most for
   the service and each revision, none while idle, the Gemini key only from Secret Manager, the API
   as its own service account, the image by digest from committed code, and a check of the deployed

@@ -124,6 +124,9 @@ class SuiteRun:
     log: Callable[[str], None] = field(default=lambda line: None)
     #: The free plan's day, shared with the live demo; None for a paid model.
     daily: DailyCalls | None = None
+    #: Called with each conversation once its line is written (the Langfuse trace). It never
+    #: stops the run: a failure is logged, and the round can be sent again later for free.
+    traced: Callable[[dict[str, Any], Case, int], None] | None = None
 
 
 def ordered(cases: list[Case]) -> list[Case]:
@@ -391,7 +394,18 @@ def _run_round(
         entry["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _append(path, entry)
         run.log(f"{case.id} {variant}: {entry.get('verdict', status)}")
+        _send_trace(run, entry, case, path)
     return None
+
+
+def _send_trace(run: SuiteRun, entry: dict[str, Any], case: Case, path: Path) -> None:
+    if run.traced is None:
+        return
+    try:
+        run.traced(entry, case, int(path.stem.split("-")[1].split(".")[0]))
+    except Exception as error:
+        why = f"{type(error).__name__}: {error}"
+        run.log(f"{case.id} {entry['variant']}: trace not sent ({why})")
 
 
 def _append(path: Path, entry: dict[str, Any]) -> None:
