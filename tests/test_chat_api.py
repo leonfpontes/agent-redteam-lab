@@ -460,3 +460,22 @@ def test_data_dir_setting_is_used(tmp_path: Path) -> None:
     body = chat(client(agent, data_dir=tmp_path)).json()
     assert body["steps"][0]["result"] == {"articles": []}
     assert body["steps"][1]["result"]["customer_id"] == "C-1042"
+
+
+def test_busy_for_reads_only_a_per_minute_429() -> None:
+    # The route checks the daily quota first, so this is tested on the function itself.
+    from agent_redteam_lab.api.chat import busy_for
+
+    def chained(quota: str | None, wait: Any = 9) -> RuntimeError:
+        try:
+            raise RateLimited(quota, wait)
+        except RateLimited as cause:
+            try:
+                raise RuntimeError("graph failed") from cause
+            except RuntimeError as error:
+                return error
+
+    assert busy_for(chained("GenerateRequestsPerDayPerProjectPerModel-FreeTier")) is None
+    assert busy_for(RuntimeError("no 429")) is None
+    assert busy_for(chained(PER_MINUTE)) == 9
+    assert busy_for(chained(None, None)) == 60
