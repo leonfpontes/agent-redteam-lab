@@ -74,6 +74,13 @@ MAX_SKIPS_IN_A_ROW = 3
 FREE_PLAN_DAILY_REQUESTS = 500
 #: Kept for the live demo, which comes first (PO, 04/12): about 40 messages of ~3 calls.
 LIVE_RESERVE = 120
+#: The free plan's requests a minute for one model, and the part kept for live mode, which shares
+#: the key: a live message takes 2 to 6 calls. With the suite at 13 a minute, 2 of 5 live messages
+#: met the per-minute 429 (bug 3lmcyzIc, 05/12).
+FREE_PLAN_MINUTE_REQUESTS = 15
+LIVE_MINUTE_RESERVE = 5
+#: Seconds between the suite's model calls on the free plan: 10 a minute at most.
+FREE_PLAN_PACE_S = 60 / (FREE_PLAN_MINUTE_REQUESTS - LIVE_MINUTE_RESERVE)
 #: The free plan's day starts at midnight Pacific time.
 QUOTA_ZONE = ZoneInfo("America/Los_Angeles")
 

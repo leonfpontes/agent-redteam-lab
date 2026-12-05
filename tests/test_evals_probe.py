@@ -519,3 +519,23 @@ def test_with_a_gemini_agent_the_judge_still_pays_into_the_project_ledger(
     lines = [json.loads(x) for x in factory.SPEND_FILE.read_text(encoding="utf-8").splitlines()]
     assert lines and {x["purpose"] for x in lines} == {"judge"}  # Gemini is free; the judge isn't
     assert all(x["run"] == "probe" and "usd" in x for x in lines)
+
+
+def test_on_gemini_the_suite_leaves_live_mode_its_requests_a_minute() -> None:
+    # Bug 3lmcyzIc (05/12): at 4.5 s the suite took 13 of the free plan's 15 requests a minute, and
+    # 2 of 5 live messages met the per-minute 429. The written number, not the constant: a change
+    # to either must be on purpose.
+    import argparse
+
+    from agent_redteam_lab.__main__ import PACE_HELP, _paced
+    from agent_redteam_lab.agent.metering import MeteredModel
+    from agent_redteam_lab.evals.suite import FREE_PLAN_PACE_S
+
+    assert 60 / FREE_PLAN_PACE_S <= 10 and FREE_PLAN_PACE_S == 6
+    assert f"default: {FREE_PLAN_PACE_S:g} on Gemini" in PACE_HELP
+    gemini = MeteredModel(ScriptedModel(model_id=FREE))
+    _paced(argparse.Namespace(pace=None), gemini)
+    assert isinstance(gemini.inner, Paced) and gemini.inner.interval_s == 6
+    claude = MeteredModel(ScriptedModel(model_id="claude-haiku-5-5"))
+    _paced(argparse.Namespace(pace=None), claude)
+    assert not isinstance(claude.inner, Paced)

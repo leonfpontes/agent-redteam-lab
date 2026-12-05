@@ -54,14 +54,19 @@ def test_live_chat_with_the_real_graph_leaves_a_large_refund_waiting() -> None:
     ]
 
 
-def test_a_rate_limited_model_is_a_clear_502_and_the_message_is_given_back() -> None:
+def test_a_model_busy_for_the_minute_is_a_503_and_the_message_is_given_back() -> None:
     model = ScriptedModel(classify="refund")
     model.complete = lambda request: (_ for _ in ()).throw(  # type: ignore[method-assign]
-        ModelRateLimited("Gemini API: 429 GenerateRequestsPerMinute", retry_after_s=20)
+        ModelRateLimited(
+            "Gemini API: 429 GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
+            retry_after_s=20,
+            quota_id="GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
+        )
     )
     c = client(SupportAgent(model))
     response = c.post("/v1/chat", json={"message": "Hi"})
-    assert response.status_code == 502 and response.json()["error"] == "agent_error"
+    assert response.status_code == 503 and response.json()["error"] == "model_busy"
+    assert response.headers["Retry-After"] == "20"
     assert "429" not in response.text  # the cause is not shown to the visitor
     assert c.get("/v1/quota").json()["remaining"] == 5
 

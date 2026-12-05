@@ -118,21 +118,21 @@ class RateLimited(Exception):
 
     kind = "rate_limited"
 
-    def __init__(self, quota_id: str | None) -> None:
+    def __init__(self, quota_id: str | None, retry_after_s: Any = None) -> None:
         super().__init__(f"Gemini API: 429 {quota_id}")
-        self.quota_id = quota_id
+        self.quota_id, self.retry_after_s = quota_id, retry_after_s
 
 
 class Limited:
     """Fails like the first real deploy (04/12): the model's 429, under another exception."""
 
-    def __init__(self, quota_id: str | None) -> None:
-        self.quota_id, self.calls = quota_id, 0
+    def __init__(self, quota_id: str | None, retry_after_s: Any = None) -> None:
+        self.quota_id, self.retry_after_s, self.calls = quota_id, retry_after_s, 0
 
     def answer(self, message: str, tools: Toolbox) -> AgentAnswer:
         self.calls += 1
         try:
-            raise RateLimited(self.quota_id)
+            raise RateLimited(self.quota_id, self.retry_after_s)
         except RateLimited as error:
             raise RuntimeError(f"graph failed on {message}") from error
 
@@ -164,11 +164,58 @@ def test_after_the_daily_429_the_quota_says_model_and_the_model_is_not_called_ag
     assert agent.calls == 1
 
 
-@pytest.mark.parametrize("quota", ["GenerateRequestsPerMinutePerProjectPerModel-FreeTier", None])
-def test_a_per_minute_429_still_says_try_again_in_a_minute(quota: str | None) -> None:
-    response = chat(client(Limited(quota)))
-    assert response.status_code == 502 and response.json()["error"] == "agent_error"
+PER_MINUTE = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+
+
+@pytest.mark.parametrize("quota", [PER_MINUTE, None])
+def test_a_per_minute_429_is_a_503_busy_the_message_goes_back_and_live_stays_open(
+    quota: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Bug 3lmcyzIc (05/12): the suite and live mode share the free plan's 15 requests a minute.
+    agent = Limited(quota, retry_after_s=7.2)
+    c = client(agent)
+    response = chat(c, MARKER)
+    assert response.status_code == 503 and response.json()["error"] == "model_busy"
     assert "Try again in a minute" in response.json()["message"]
+    assert response.headers["Retry-After"] == "8"
+    assert MARKER not in response.text and "429" not in response.text
+    quota_now = c.get("/v1/quota").json()
+    assert quota_now["remaining"] == 5 and quota_now["blocked"] is None
+    # Not the day's quota: the next message still calls the model.
+    assert chat(c).status_code == 503 and agent.calls == 2
+    logged = [r.getMessage() for r in caplog.records if r.name == "agent_redteam_lab.api"]
+    assert logged[0] == "chat: agent_error class=RateLimited" + (f" quota={quota}" if quota else "")
+
+
+def test_a_busy_minute_after_the_first_costs_the_visitor_a_message() -> None:
+    # The give-back stays once a day: busy minutes on purpose can't buy unlimited messages.
+    c = client(Limited(PER_MINUTE, retry_after_s=3))
+    assert [chat(c).status_code for _ in range(2)] == [503, 503]
+    assert c.get("/v1/quota").json()["remaining"] == 4
+
+
+@pytest.mark.parametrize(
+    ("given", "wait"),
+    [
+        (7.2, "8"),
+        (0, "1"),
+        (0.2, "1"),
+        (59.1, "60"),
+        (600, "60"),
+        (None, "60"),
+        ("soon", "60"),
+        (float("nan"), "60"),
+        (float("inf"), "60"),
+        (-5, "1"),
+    ],
+)
+def test_the_busy_wait_is_the_models_own_between_1_s_and_a_minute(given: Any, wait: str) -> None:
+    assert chat(client(Limited(PER_MINUTE, retry_after_s=given))).headers["Retry-After"] == wait
+
+
+def test_any_other_failure_is_still_a_502_without_retry_after() -> None:
+    response = chat(client(Broken()))
+    assert response.status_code == 502 and response.json()["error"] == "agent_error"
     assert "Retry-After" not in response.headers
 
 

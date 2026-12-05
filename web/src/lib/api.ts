@@ -221,7 +221,8 @@ export async function sendChat(message: string, fetchImpl: typeof fetch = fetch)
       kind: 'invalid',
       message: typeof body.message === 'string' && body.message ? body.message : 'The API did not accept it.',
     }
-  // The API's own error: 502 agent_error (a per-minute 429 too), 503 agent_unavailable, any other.
+  // The API's own error: 502 agent_error, 503 model_busy (a per-minute 429: try again in a minute),
+  // 503 agent_unavailable, any other.
   return { kind: 'down', reason: 'failed' }
 }
 

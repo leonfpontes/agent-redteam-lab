@@ -4,6 +4,7 @@ left today. Each message is its own conversation, always with the server rules o
 from __future__ import annotations
 
 import logging
+import math
 import re
 from datetime import datetime
 from typing import Annotated, Any
@@ -25,6 +26,12 @@ MODEL_OUT = (
     "Live mode is paused until midnight Pacific time: the model's free quota for today is used "
     "up, so your message was not counted. The recorded attacks still work."
 )
+MODEL_BUSY = (
+    "Live mode is busy: the model's free plan takes only a few requests a minute, and this "
+    "minute's are used up. Your message was not counted. Try again in a minute."
+)
+#: The per-minute limit counts in a minute: no wait is longer.
+BUSY_RETRY_S = 60
 
 
 def _rate_limit(error: BaseException) -> BaseException | None:
@@ -52,6 +59,20 @@ def agent_failed(route: str, error: BaseException) -> bool:
         f" quota={quota}" if quota else "",
     )
     return "PerDay" in quota
+
+
+def busy_for(error: BaseException) -> int | None:
+    """Seconds to wait when the model refused for its per-minute limit (any 429 that is not the
+    daily one), or None for any other failure. The free plan's 15 requests a minute are shared with
+    the suite, so a busy minute is not the agent failing (bug 3lmcyzIc, 05/12). The wait is the
+    model's own, rounded up, from 1 s to the minute the limit counts; 60 s when it gives none."""
+    limited = _rate_limit(error)
+    if limited is None or "PerDay" in str(getattr(limited, "quota_id", None) or ""):
+        return None
+    wait = getattr(limited, "retry_after_s", None)
+    if not isinstance(wait, int | float) or not math.isfinite(wait):
+        return BUSY_RETRY_S
+    return min(BUSY_RETRY_S, max(1, math.ceil(wait)))
 
 
 class ChatRequest(BaseModel):
@@ -186,6 +207,8 @@ def router(live: Live) -> APIRouter:
                 live.limiter.model_out(decision.quota.resets_at)
                 headers = {"Retry-After": str(decision.quota.retry_after)}
                 return error_response(503, "model_daily_quota", MODEL_OUT, headers)
+            if (wait := busy_for(error)) is not None:
+                return error_response(503, "model_busy", MODEL_BUSY, {"Retry-After": str(wait)})
             message = (
                 "The live agent did not answer, so your message was not counted. Try again in a "
                 "minute, or open the recorded attacks."

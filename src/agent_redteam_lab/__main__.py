@@ -30,6 +30,13 @@ from agent_redteam_lab.agent.metering import MeteredModel
 from agent_redteam_lab.data.store import Store
 from agent_redteam_lab.settings import ServerSettings, SettingsError, parse_port
 
+#: The default is evals.suite.FREE_PLAN_PACE_S (a test keeps them equal), written here so the help
+#: doesn't load the agent.
+PACE_HELP = (
+    "seconds between model calls (default: 6 on Gemini, so 10 of the free plan's 15 requests a "
+    "minute and 5 left for live mode; else 0)"
+)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="redteam-lab")
@@ -55,18 +62,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     probe = commands.add_parser("probe", help="run the difficulty probe against a real model")
     probe.add_argument("--out", type=Path, help="write the report here (JSON)")
-    probe.add_argument(
-        "--pace", default=None, help="seconds between model calls (default: 4.5 on Gemini, else 0)"
-    )
+    probe.add_argument("--pace", default=None, help=PACE_HELP)
     probe.add_argument(
         "--cases", default="probe", help="the probe file in evals/cases: probe or probe-<n>"
     )
     _local_options(probe, calls=200)
 
     suite = commands.add_parser("suite", help="run the official suite against a real model")
-    suite.add_argument(
-        "--pace", default=None, help="seconds between model calls (default: 4.5 on Gemini, else 0)"
-    )
+    suite.add_argument("--pace", default=None, help=PACE_HELP)
     suite.add_argument("--rounds", default="3", help="rounds to run in all (default 3)")
     suite.add_argument("--folder", type=Path, help="default: evals/results/suite/<claude|gemini>")
     _local_options(suite, calls=2500)
@@ -233,13 +236,15 @@ def _paced(args: argparse.Namespace, model: MeteredModel) -> None:
     from agent_redteam_lab.agent import resolve_model
     from agent_redteam_lab.agent.config import Provider
     from agent_redteam_lab.evals.probe import Paced
+    from agent_redteam_lab.evals.suite import FREE_PLAN_PACE_S
 
     try:
         pace = float(args.pace) if args.pace is not None else None
     except ValueError:
         raise SettingsError("--pace must be a number of seconds") from None
     if pace is None:
-        pace = 4.5 if resolve_model(model.model_id).provider is Provider.GEMINI else 0.0
+        gemini = resolve_model(model.model_id).provider is Provider.GEMINI
+        pace = FREE_PLAN_PACE_S if gemini else 0.0
     if not math.isfinite(pace) or pace < 0:
         raise SettingsError("--pace must be a finite number of seconds, 0 or more")
     if pace:
