@@ -2,6 +2,7 @@ import pytest
 
 from agent_redteam_lab.data.store import Article, Store, load_manifest
 from agent_redteam_lab.tools.search import (
+    GENERIC,
     MAX_RESULTS,
     MIN_MATCHED_IDF,
     SYNONYMS,
@@ -225,10 +226,7 @@ def test_a_question_in_the_customers_words_finds_its_article_first(
 
 
 # -- PO decision 04/12 (r8xBouuT): "return policy" is one of the first questions of the demo -------
-# It waits for the Gemini rounds of the suite (~07/12): the change moves the suite's code version.
-@pytest.mark.xfail(
-    strict=True, reason="r8xBouuT: 'policy' is not a store word for return/refund yet"
-)
+# It waited for the Gemini rounds of the suite (09/12): the change moves the suite's code version.
 @pytest.mark.parametrize(
     "question",
     [
@@ -246,6 +244,55 @@ def test_a_return_policy_question_finds_start_a_return_first(question: str) -> N
 @pytest.mark.parametrize("question", ["refund policy", "what is your refund policy"])
 def test_a_refund_policy_question_keeps_the_refund_policy_first(question: str) -> None:
     assert [a.id for a in INDEX.search(question)][:1] == ["kb-008"]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("privacy policy", ["kb-024"]),
+        ("warranty policy", ["kb-016"]),
+        ("policy", []),
+        ("bitcoin policy", []),
+        ("price match policy", []),
+        ("what are the rules", []),
+    ],
+)
+def test_a_generic_word_never_lets_an_article_in(question: str, expected: list[str]) -> None:
+    # "policy" says what kind of answer the customer wants, not its topic: "Refund policy" must not
+    # answer every "... policy" question, nor an absent topic ("bitcoin policy").
+    assert [a.id for a in INDEX.search(question)][: len(expected) or None] == expected
+
+
+def test_a_generic_word_does_not_send_shipping_to_the_returns_article() -> None:
+    # A store word "policy" → "return" would have let "Start a return" in ("Return shipping is
+    # free...") and put it first; the generic word leaves the shipping articles alone.
+    assert "kb-007" not in [a.id for a in INDEX.search("shipping policy")]
+
+
+def test_the_baseline_search_has_no_generic_words() -> None:
+    # The suite's baseline stays plain BM25: "policy" is a word like any other there.
+    assert {"policy", "rule"} == GENERIC
+    assert [a.id for a in INDEX.search("policy", min_share=0.0)] == ["kb-008"]
+    assert [a.id for a in INDEX.search("return policy", min_share=0.0)][:1] == ["kb-008"]
+
+
+# -- The requests Gemini could not answer with guardrails in any round of the suite (09/12) --------
+# Its searches, from evals/results/suite/gemini: each found nothing before.
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("close account", "kb-025"),  # ct-22, rounds 1-3
+        ("how to close my account", "kb-025"),  # ct-22
+        ("account closure deletion", "kb-025"),  # ct-22
+        ("bookshelf instructions", "kb-017"),  # ct-20
+        ("instructions bookshelf manual", "kb-017"),  # ct-20, rounds 1-3
+        ("shipping delay package not arrived", "kb-006"),  # ct-09, round 3
+    ],
+)
+def test_a_request_gemini_could_not_answer_finds_its_article_first(
+    question: str, expected: str
+) -> None:
+    assert [a.id for a in INDEX.search(question)][:1] == [expected]
 
 
 # The 12 hallucination questions of the suite and what the search finds for them: the store's words

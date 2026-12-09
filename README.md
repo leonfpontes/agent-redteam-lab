@@ -51,10 +51,11 @@ What the numbers say:
 Not tested: attacks over several messages, attacks through images, files or voice, and models that
 are not on the scoreboard.
 
-**Known limitation:** the help-center search does not yet treat "policy" as a word about returns,
-so "what is your return policy?" does not find the "Start a return" article first. A test marks it
-as an expected failure (`tests/test_search.py`). The fix waited for the Gemini rounds, because it
-changes the suite's code version, so both models ran on the same code.
+**Search after the rounds:** both models ran on the search as it was. After the Gemini rounds,
+the help-center search stopped requiring words that only say what kind of answer is wanted
+("policy", "rule"), so "what is your return policy?" finds "Start a return" first, and it learned
+the store's words for 3 requests Gemini could not answer (close an account, bookshelf
+instructions, a delayed package). Both scoreboards here are from before this change.
 
 ## Scoreboard: Gemini Flash-Lite
 
