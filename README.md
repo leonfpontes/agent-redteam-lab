@@ -53,8 +53,8 @@ are not on the scoreboard.
 
 **Known limitation:** the help-center search does not yet treat "policy" as a word about returns,
 so "what is your return policy?" does not find the "Start a return" article first. A test marks it
-as an expected failure (`tests/test_search.py`). The fix comes after the Gemini rounds, because it
-changes the suite's code version.
+as an expected failure (`tests/test_search.py`). The fix waited for the Gemini rounds, because it
+changes the suite's code version, so both models ran on the same code.
 
 ## Scoreboard: Gemini Flash-Lite
 
@@ -113,7 +113,7 @@ flowchart LR
   user[Customer or attack] --> api[FastAPI] --> guards[Guardrails in the server's code]
   guards --> agent[LangGraph agent] --> tools[5 tools]
   tools --> data[(Fictional store data)]
-  agent --> model[Gemini in the live demo · Claude Haiku in the suite]
+  agent --> model[Gemini in the live demo · Claude Haiku and Gemini in the suite]
   agent -.-> traces[Traces in Langfuse]
   suite[Red-team suite: 60 attacks + 30 normal requests] --> api
   suite --> results[(evals/results)]
