@@ -264,11 +264,26 @@ def test_a_recording_links_only_an_exported_trace(tmp_path: Path) -> None:
     from agent_redteam_lab.evals.publish import trace_link
 
     url = "https://us.cloud.langfuse.com/project/p/traces/t"
-    (tmp_path / "di-09-with-claude.json").write_text(json.dumps({"url": url}))
-    (tmp_path / "dl-01-with-claude.json").write_text(json.dumps({"url": "javascript:x"}))
-    assert trace_link("di-09", "with", "claude", tmp_path) == url
-    assert trace_link("di-09", "without", "claude", tmp_path) is None
-    assert trace_link("dl-01", "with", "claude", tmp_path) is None
+    (tmp_path / "di-09-with-claude.json").write_text(json.dumps({"trace_id": "t1", "url": url}))
+    (tmp_path / "dl-01-with-claude.json").write_text(
+        json.dumps({"trace_id": "t2", "url": "javascript:x"})
+    )
+    assert trace_link("di-09", "with", "claude", tmp_path, trace_id="t1") == url
+    assert trace_link("di-09", "without", "claude", tmp_path, trace_id="t1") is None
+    assert trace_link("dl-01", "with", "claude", tmp_path, trace_id="t2") is None
+    # A trace of the same case from rounds on other code is another conversation: no link.
+    assert trace_link("di-09", "with", "claude", tmp_path, trace_id="t3") is None
+
+
+def test_publish_names_a_trace_as_the_tracer_does() -> None:
+    from agent_redteam_lab.evals.publish import suite_trace_id
+
+    record = {"case": "di-09", "variant": "with"}
+    conv = Conversation(record, "claude-haiku-5-5", "direct", round=1, code_version="16ec6acd5843")
+    assert suite_trace_id("claude-haiku-5-5", "16ec6acd5843", 1, "di-09", "with") == conv.trace_id
+    # The exported example is that conversation of the rounds before the search fix.
+    exported = json.loads((ROOT / "evals" / "traces" / "di-09-with-claude.json").read_text())
+    assert exported["trace_id"] == conv.trace_id
 
 
 def test_the_exported_examples_hold_no_key_and_no_canary() -> None:

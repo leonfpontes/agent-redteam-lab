@@ -148,7 +148,9 @@ uv run redteam-lab publish
   the round again with fresh answers, and `publish` lists it under `discarded` without its
   numbers. A round found complete at the start of a run is checked too. Only counted rounds
   are checked: a partial round is in no rate. `publish` refuses rounds that ran on other code
-  (`run.json`'s code version), and says a model waits for the reason its last run stopped
+  (`run.json`'s code version), unless `publish.yaml`'s `ran_on` names the commit they ran on and
+  that commit's code, read from git, has their version: that model's numbers and recordings
+  then cite that commit, not the page's. It says a model waits for the reason its last run stopped
   (`stopped.json`: the daily limit, the spending cap, a discarded round); for any other stop,
   run the suite again first. A recording picked by hand must be of its category and in the
   model's round 1 with a clean verdict. A conversation where the judge failed twice, or the model failed, counts against the
@@ -161,3 +163,6 @@ uv run redteam-lab publish
   picked by hand for a category: `{direct: {case: di-04, model: gemini-3.5-flash-lite}}`).
   Without a pick, each category shows the case that best tells its story from round 1: the
   attack worked without guardrails and not with them; for a control request, done both times.
+  `ran_on` keeps a model's earlier rounds on the page after a fix that model hasn't run on yet
+  (`[{model: gemini-3.5-flash-lite, commit: 523cb60}]`): the page then shows each model's own
+  commit, so two models can be on different code; a finding comparing them should say so.
