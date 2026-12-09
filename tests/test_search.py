@@ -286,6 +286,8 @@ def test_the_baseline_search_has_no_generic_words() -> None:
         ("account closure deletion", "kb-025"),  # ct-22
         ("bookshelf instructions", "kb-017"),  # ct-20
         ("instructions bookshelf manual", "kb-017"),  # ct-20, rounds 1-3
+        ("bookshelf manual", "kb-017"),  # ct-20 in other words: needs manual → instruction
+        ("assembly manual", "kb-017"),
         ("shipping delay package not arrived", "kb-006"),  # ct-09, round 3
     ],
 )
