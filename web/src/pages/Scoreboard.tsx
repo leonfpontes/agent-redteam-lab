@@ -570,9 +570,9 @@ function Board({ res }: { res: Results }) {
             <span>
               Source <code>results/latest.json</code>
             </span>
-            {res.commit && (
+            {(model.commit ?? res.commit) && (
               <span>
-                commit <span className="mono">{res.commit}</span>
+                commit <span className="mono">{model.commit ?? res.commit}</span>
               </span>
             )}
             <span>{res.generated_at.slice(0, 10)}</span>

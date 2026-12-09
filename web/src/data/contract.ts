@@ -41,6 +41,8 @@ export interface ModelResult {
   key: string
   label: string
   plan: 'paid' | 'free'
+  /** the commit this model's rounds ran on; an earlier one than the page's when they still hold */
+  commit: string | null
   sample: { cases: number; of: number } | null
   rounds: { done: number; planned: number; waiting: string | null }
   cost_per_round: Record<Variant, RoundCost>
@@ -308,6 +310,7 @@ function modelResult(v: unknown, field: string): ModelResult {
         : str(o.key, `${field}.key`),
     label: str(o.label, `${field}.label`),
     plan: oneOf(o.plan, ['paid', 'free'] as const, `${field}.plan`),
+    commit: o.commit == null ? null : str(o.commit, `${field}.commit`),
     sample: sample && {
       cases: num(sample.cases, `${field}.sample.cases`),
       of: num(sample.of, `${field}.sample.of`),
