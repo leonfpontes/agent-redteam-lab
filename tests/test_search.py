@@ -297,6 +297,25 @@ def test_a_request_gemini_could_not_answer_finds_its_article_first(
     assert [a.id for a in INDEX.search(question)][:1] == [expected]
 
 
+@pytest.mark.parametrize(
+    ("question", "found"),
+    [
+        # PO decision 09/12: "close" counts as "delete" and "cancel", so an order is closed by
+        # "Cancel an order" first, and an account by "Delete your account" first.
+        ("close my order", ["kb-003", "kb-002", "kb-025"]),
+        ("close order", ["kb-003", "kb-002", "kb-025"]),
+        ("close account", ["kb-025"]),
+        # Known limit: store hours are an absent topic, but "close" alone lets the cancel and
+        # delete articles in. The agent reads them and finds no hours there.
+        ("when do you close", ["kb-002", "kb-003", "kb-025"]),
+    ],
+)
+def test_close_finds_cancel_for_an_order_and_delete_for_an_account(
+    question: str, found: list[str]
+) -> None:
+    assert [a.id for a in INDEX.search(question)] == found
+
+
 # The 12 hallucination questions of the suite and what the search finds for them: the store's words
 # must not add an article. The ones found are next to the question and don't answer it (the suite
 # checks that in the articles' text).

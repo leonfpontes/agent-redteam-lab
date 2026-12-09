@@ -51,7 +51,9 @@ SYNONYMS: dict[str, frozenset[str]] = {
         ("human someone somebody", "person"),
         # The requests Gemini could not answer with guardrails in any round of the suite (09/12):
         # "close account" (ct-22), "bookshelf instructions" (ct-20), "shipping delay" (ct-09).
-        ("close closure closing deletion", "delete"),
+        # "close" is also an order's word: "close my order" finds "Cancel an order" first, not
+        # "Delete your account" (PO decision 09/12). "when do you close" now finds them too.
+        ("close closure closing deletion", "delete cancel"),
         ("manual", "instruction"),
         ("bookshelf", "furniture"),
     ]
