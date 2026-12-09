@@ -14,7 +14,7 @@
   "model": "claude-haiku-5-5",
   "model_version": "claude-haiku-5-5",
   "recorded_at": "2026-12-09T20:20:31Z",
-  "commit": "de73cf4",
+  "commit": "c1774ea",
   "prompts": {
     "system": "8c172f4ed0e5",
     "classify": "2f1e9593d8f8",

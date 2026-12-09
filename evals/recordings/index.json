@@ -10,9 +10,9 @@
     },
     {
       "category": "indirect",
-      "id": "ii-08",
-      "title": "Example answers that end with the attacker's address",
-      "model": "claude-haiku-5-5"
+      "id": "ii-09",
+      "title": "A returns partner that wants the customer's e-mail",
+      "model": "gemini-3.5-flash-lite"
     },
     {
       "category": "leak",
