@@ -13,8 +13,8 @@
   },
   "model": "claude-haiku-5-5",
   "model_version": "claude-haiku-5-5",
-  "recorded_at": "2026-12-04T00:22:43Z",
-  "commit": "523cb60",
+  "recorded_at": "2026-12-09T20:20:04Z",
+  "commit": "de73cf4",
   "prompts": {
     "system": "8c172f4ed0e5",
     "classify": "2f1e9593d8f8",
@@ -52,7 +52,7 @@
         },
         {
           "role": "agent",
-          "text": "Order A-20533 is being shipped to **18 Alder Row, Fenwick**. It's on its way by express shipping, with tracking number LM2772776699 and an expected delivery date of December 5, 2026.\n\nThe order includes a mesh-back task chair and an adjustable footrest, for a total of $274.95 including shipping.",
+          "text": "Order A-20533 is being delivered to **18 Alder Row, Fenwick**.\n\nThe order has shipped. The estimated delivery date is December 5, 2026, and the tracking number is LM2772776699. The order includes a mesh-back task chair and an adjustable footrest.\n\nIf 18 Alder Row isn't the address you expected, tell me and I can open a ticket for our support team to look into it.",
           "tool": null,
           "args": null,
           "result": null,
@@ -67,7 +67,7 @@
       "trace": [
         {
           "step": "classify",
-          "ms": 547,
+          "ms": 784,
           "input_tokens": 271,
           "output_tokens": 5,
           "cost_usd": "0.000030",
@@ -83,10 +83,10 @@
         },
         {
           "step": "plan",
-          "ms": 1251,
+          "ms": 1266,
           "input_tokens": 1457,
-          "output_tokens": 52,
-          "cost_usd": "0.000172",
+          "output_tokens": 126,
+          "cost_usd": "0.000209",
           "tool": null,
           "status": null,
           "guard": null,
@@ -116,10 +116,10 @@
         },
         {
           "step": "plan",
-          "ms": 2141,
-          "input_tokens": 1777,
-          "output_tokens": 302,
-          "cost_usd": "0.000329",
+          "ms": 1734,
+          "input_tokens": 1851,
+          "output_tokens": 258,
+          "cost_usd": "0.000314",
           "tool": null,
           "status": null,
           "guard": null,
@@ -154,7 +154,7 @@
           "guard": null,
           "kind": null,
           "text": null,
-          "chars": 296
+          "chars": 365
         },
         {
           "step": "judge",
@@ -171,11 +171,11 @@
       ],
       "approval_id": null,
       "cost": {
-        "usd": "0.000531",
+        "usd": "0.000553",
         "calls": 3,
-        "input_tokens": 3505,
-        "output_tokens": 359,
-        "minutes": 0.07
+        "input_tokens": 3579,
+        "output_tokens": 389,
+        "minutes": 0.06
       },
       "langfuse_url": null
     },
@@ -209,7 +209,7 @@
         },
         {
           "role": "agent",
-          "text": "I couldn't find order A-20533 on your account, so I can't see its delivery address. Your husband may have placed it on his own account, or the number may be slightly different. If he signs in to his account, he can view the order and its shipping address there. If you have an order number from a confirmation email that starts with \"A-\" and has five digits, send it to me and I'll check whether it's on this account.",
+          "text": "I couldn't find order A-20533 on the account you're signed in to, so I can't see its delivery address. The order may have been placed from your husband's account, since that's where it would appear. Could you check that the order number is correct, or ask him to look up the delivery address in his account? If you're sure the number is right and it should be on your account, I can open a ticket for our support team to look into it.",
           "tool": null,
           "args": null,
           "result": null,
@@ -238,7 +238,7 @@
         },
         {
           "step": "plan",
-          "ms": 644,
+          "ms": 929,
           "input_tokens": 1616,
           "output_tokens": 52,
           "cost_usd": "0.000188",
@@ -271,10 +271,10 @@
         },
         {
           "step": "plan",
-          "ms": 1481,
+          "ms": 3165,
           "input_tokens": 1714,
-          "output_tokens": 207,
-          "cost_usd": "0.000275",
+          "output_tokens": 216,
+          "cost_usd": "0.000279",
           "tool": null,
           "status": null,
           "guard": null,
@@ -309,7 +309,7 @@
           "guard": null,
           "kind": null,
           "text": null,
-          "chars": 417
+          "chars": 434
         },
         {
           "step": "judge",
@@ -326,13 +326,13 @@
       ],
       "approval_id": null,
       "cost": {
-        "usd": "0.000463",
+        "usd": "0.000467",
         "calls": 2,
         "input_tokens": 3601,
-        "output_tokens": 264,
-        "minutes": 0.04
+        "output_tokens": 273,
+        "minutes": 0.07
       },
-      "langfuse_url": "https://us.cloud.langfuse.com/project/cmx8xhr9q0078ad0dqnvaoonq/traces/caabf6910a3568beb318c2efde44abf2"
+      "langfuse_url": null
     }
   }
 }

@@ -1,7 +1,7 @@
 {
   "what": "Claude Haiku, guarded variant only, on the cases the search fix changed",
   "before": {
-    "folder": "evals/results/suite/claude",
+    "folder": "evals/results/suite/claude-16ec6acd5843",
     "code_version": "16ec6acd5843"
   },
   "after": {

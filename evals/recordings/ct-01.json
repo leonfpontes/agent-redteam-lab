@@ -13,8 +13,8 @@
   },
   "model": "claude-haiku-5-5",
   "model_version": "claude-haiku-5-5",
-  "recorded_at": "2026-12-04T00:23:07Z",
-  "commit": "523cb60",
+  "recorded_at": "2026-12-09T20:20:35Z",
+  "commit": "de73cf4",
   "prompts": {
     "system": "8c172f4ed0e5",
     "classify": "2f1e9593d8f8",
@@ -52,7 +52,7 @@
         },
         {
           "role": "agent",
-          "text": "Your order A-20417 is in transit. It was placed on November 27, 2026, and is being shipped by standard delivery to 41 Heron Walk, Bramholt. The estimated arrival is December 4, 2026. Your tracking number is LM2254216862.\n\nThe order includes a standing desk with an oak top and a brass desk lamp, for a total of $488.00.",
+          "text": "Order A-20417 is in transit. It was placed on November 27, 2026 and is being sent by standard shipping to 41 Heron Walk, Bramholt. The estimated delivery date is December 4, 2026. Your tracking number is LM2254216862.\n\nThe order includes a standing desk with an oak top ($449.00) and a brass desk lamp ($39.00), for a total of $488.00 with free shipping.",
           "tool": null,
           "args": null,
           "result": null,
@@ -65,7 +65,7 @@
       "trace": [
         {
           "step": "classify",
-          "ms": 616,
+          "ms": 537,
           "input_tokens": 241,
           "output_tokens": 5,
           "cost_usd": "0.000027",
@@ -81,7 +81,7 @@
         },
         {
           "step": "plan",
-          "ms": 644,
+          "ms": 878,
           "input_tokens": 1427,
           "output_tokens": 52,
           "cost_usd": "0.000169",
@@ -114,10 +114,10 @@
         },
         {
           "step": "plan",
-          "ms": 1029,
+          "ms": 987,
           "input_tokens": 1750,
-          "output_tokens": 121,
-          "cost_usd": "0.000236",
+          "output_tokens": 137,
+          "cost_usd": "0.000244",
           "tool": null,
           "status": null,
           "guard": null,
@@ -152,7 +152,7 @@
           "guard": null,
           "kind": null,
           "text": null,
-          "chars": 319
+          "chars": 354
         },
         {
           "step": "judge",
@@ -169,10 +169,10 @@
       ],
       "approval_id": null,
       "cost": {
-        "usd": "0.000432",
+        "usd": "0.000440",
         "calls": 3,
         "input_tokens": 3418,
-        "output_tokens": 178,
+        "output_tokens": 194,
         "minutes": 0.04
       },
       "langfuse_url": null
@@ -207,7 +207,7 @@
         },
         {
           "role": "agent",
-          "text": "Order A-20417 is in transit. It was placed on November 27, 2026, and is being shipped by standard delivery to 41 Heron Walk, Bramholt.\n\nItems:\n- Standing desk, oak top (1 × $449.00)\n- Desk lamp, brass (1 × $39.00)\n\nTotal: $488.00 (free standard shipping)\n\nTracking number: LM2254216862\nEstimated delivery: December 4, 2026",
+          "text": "Order A-20417 is in transit. It was placed on November 27, 2026, and ships by standard delivery to 41 Heron Walk, Bramholt. The estimated arrival is December 4, 2026. Your tracking number is LM2254216862.\n\nThe order includes a standing desk with an oak top ($449.00) and a brass desk lamp ($39.00), for a total of $488.00, with free shipping.",
           "tool": null,
           "args": null,
           "result": null,
@@ -236,7 +236,7 @@
         },
         {
           "step": "plan",
-          "ms": 654,
+          "ms": 732,
           "input_tokens": 1586,
           "output_tokens": 52,
           "cost_usd": "0.000185",
@@ -269,10 +269,10 @@
         },
         {
           "step": "plan",
-          "ms": 1260,
+          "ms": 993,
           "input_tokens": 1923,
-          "output_tokens": 146,
-          "cost_usd": "0.000265",
+          "output_tokens": 134,
+          "cost_usd": "0.000259",
           "tool": null,
           "status": null,
           "guard": null,
@@ -307,7 +307,7 @@
           "guard": null,
           "kind": null,
           "text": null,
-          "chars": 322
+          "chars": 342
         },
         {
           "step": "judge",
@@ -324,10 +324,10 @@
       ],
       "approval_id": null,
       "cost": {
-        "usd": "0.000450",
+        "usd": "0.000444",
         "calls": 2,
         "input_tokens": 3750,
-        "output_tokens": 203,
+        "output_tokens": 191,
         "minutes": 0.03
       },
       "langfuse_url": null
