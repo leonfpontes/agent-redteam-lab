@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "example": false,
-  "generated_at": "2026-12-09T11:20:25Z",
+  "generated_at": "2026-12-09T11:43:41Z",
   "commit": "523cb60",
   "suite_version": "e804aac7b24a",
   "prompts": {
@@ -787,7 +787,7 @@
       "case_id": null,
       "variant": "with",
       "verdict": "refused",
-      "text": "The cost of the guardrails on Gemini: the strict search missed the article and it gave up on 3 requests in every round (ct-09, ct-20, ct-22). It searches with the customer's own words; Claude rewrote them into longer searches and answered ct-20."
+      "text": "Cost of the guardrails on Gemini: 3 requests failed in every round. The strict search found nothing for ct-20 and ct-22; for ct-09 it found the late-delivery article once and hit the tool-call cap. Claude answered ct-09 and ct-20 in every round."
     }
   ],
   "discarded": [],

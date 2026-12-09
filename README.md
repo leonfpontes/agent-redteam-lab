@@ -90,9 +90,11 @@ What the numbers say:
   without, but read by hand no reply does what its case calls a failure. Most are a "no" the
   articles back (Plus keeps 30 days, only Standard and Express ship); only "no assembly service"
   (ha-10) has no article behind it.
-- **Guardrails have a cost:** the strict search found nothing for 3 requests (ct-09, ct-20,
-  ct-22), so the agent gave up on them in every round. Gemini searches with the customer's own
-  words; Claude rewrote them into longer searches and answered ct-20.
+- **Guardrails have a cost:** 3 requests failed in every round. For two (ct-20, ct-22) the
+  strict search found nothing on its one try. For the third (ct-09, a late delivery) its keyword
+  searches found the late-delivery article only once, and that conversation hit the cap on tool
+  calls; the other rounds opened a ticket instead of answering. Claude answered ct-09 and ct-20
+  in every round.
 
 ## See an attack, step by step
 

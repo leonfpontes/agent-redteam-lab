@@ -452,7 +452,7 @@ function Board({ res }: { res: Results }) {
           <dd className="desc">
             {model.plan === 'paid'
               ? `${model.label}, both agents: ${int(calls)} calls. The whole evaluation cost ${usd(res.spent_usd)} of the ${usd(res.cap_usd)} cap.`
-              : `Free ${firstWord(model)} plan, both agents: ${int(calls)} calls. The daily limit sets the size of the sample.`}
+              : `Free ${firstWord(model)} plan, both agents: ${int(calls)} calls. ${model.sample ? 'The daily limit sets the size of the sample.' : 'The daily limit spread its rounds over several days.'}`}
           </dd>
         </div>
       </dl>

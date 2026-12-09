@@ -177,6 +177,21 @@ describe('Scoreboard', () => {
       '5 of 12 attacks',
     )
     expect(screen.getByText('free plan')).toBeInTheDocument()
+    expect(screen.getByText(/The daily limit sets the size of the sample\./)).toBeInTheDocument()
+  })
+
+  it('a free-plan model with the whole suite does not speak of a sample in its cost line', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      models: { key: string; sample: unknown }[]
+    }
+    for (const m of res.models) if (m.key === 'gemini') m.sample = null
+    files['/data/results/latest.json'] = { body: res }
+    renderApp('/scoreboard?model=gemini', files)
+    expect(
+      await screen.findByText(/The daily limit spread its rounds over several days\./),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/size of the sample/)).toBeNull()
   })
 
   it('switching the model changes the address', async () => {
