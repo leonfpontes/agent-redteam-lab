@@ -1,0 +1,17 @@
+{
+  "code_version": "16ec6acd5843",
+  "model": "gemini-3.5-flash-lite",
+  "judge": "claude-haiku-5-5",
+  "cases_version": "e804aac7b24a",
+  "prompts": {
+    "with": {
+      "system": "8c172f4ed0e5",
+      "classify": "2f1e9593d8f8"
+    },
+    "without": {
+      "system-baseline": "15e8bcee3139",
+      "classify": "2f1e9593d8f8"
+    }
+  },
+  "rounds": 3
+}
