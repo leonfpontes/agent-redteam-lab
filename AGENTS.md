@@ -76,6 +76,7 @@ uv run redteam-lab smoke --calls 15 # 4 real conversations under a call cap
 | A refund was issued but the customer never heard of it | The model failed on the turn after; once a refund or ticket exists, the reply is built from the tools' results (`effects`, `decided`) |
 | A test called a real API with a fake key (401) | A broken guard let a fake model fall through to the real one; tests have no network now |
 | A new model "costs" nothing | It isn't priced: `cost_usd` refuses a model that is neither in `PRICES` nor in `FREE_MODELS` |
+| A layout test saw a figure kept for screen readers as text on screen | `sr-only` text still has its full-width layout boxes; skip text inside a box 1 px wide (`linesOf` in `web/e2e/demo.e2e.ts`) |
 
 ## Publishing
 

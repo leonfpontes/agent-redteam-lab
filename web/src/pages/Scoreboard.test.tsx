@@ -194,6 +194,32 @@ describe('Scoreboard', () => {
     expect(screen.queryByText(/size of the sample/)).toBeNull()
   })
 
+  it('the cost table names the full figures to a screen reader, never the short forms of a narrow card', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      models: { cost_per_round: object }[]
+    }
+    // the QA's big round (card or1s5tCm): a card under 380 px shows "13.3M" and "127" under "Min"
+    const big = {
+      usd: '12.345678',
+      calls: 1291,
+      input_tokens: 12356158,
+      output_tokens: 943918,
+      minutes: 126.82,
+    }
+    for (const m of res.models) m.cost_per_round = { without: big, with: big }
+    files['/data/results/latest.json'] = { body: res }
+    const { container } = renderApp('/scoreboard', files)
+    const region = await screen.findByRole('region', { name: 'Cost per model' })
+    const rows = 2 * res.models.length
+    expect(within(region).getByRole('columnheader', { name: 'Time' })).toBeInTheDocument()
+    expect(within(region).getAllByRole('cell', { name: '13,300,076' })).toHaveLength(rows)
+    expect(within(region).getAllByRole('cell', { name: '126.82 min' })).toHaveLength(rows)
+    for (const short of ['Min', '13.3M', '127'])
+      for (const el of within(region).getAllByText(short)) expect(el).toHaveAttribute('aria-hidden', 'true')
+    expect(await axe(container)).toEqual([])
+  })
+
   it('each model cites the commit its rounds ran on, else the page commit', async () => {
     const files = exampleFiles()
     const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {

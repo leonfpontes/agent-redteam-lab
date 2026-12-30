@@ -1068,6 +1068,9 @@
   padding-left: 12px;
   white-space: nowrap;
 }
+.cost .short {
+  display: none;
+}
 .cost {
   width: 100%;
   border-collapse: collapse;
@@ -1403,6 +1406,14 @@ footer.site .legal {
   .cost td.num,
   .cost th.num {
     padding-left: 8px;
+  }
+  /* tokens as 400k and minutes as 127 under "Min": the full figure stays for screen readers only.
+     The QA's big round (13.3M tokens, 126.82 min, $12.35) fits from a 320 px screen (card or1s5tCm). */
+  .cost .full {
+    @apply sr-only;
+  }
+  .cost .short {
+    display: inline;
   }
 }
 .sb-table th.num {

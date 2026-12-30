@@ -15,6 +15,8 @@ async function linesOf(page: Page, selector: string): Promise<{ text: string; li
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
         for (let n = walker.nextNode(); n; n = walker.nextNode()) {
           if (!n.textContent?.trim()) continue
+          // a label kept for screen readers only (Tailwind's sr-only, a 1 px box) is not on screen
+          if (n.parentElement!.getBoundingClientRect().width <= 1) continue
           const range = document.createRange()
           range.selectNodeContents(n)
           rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0))
@@ -54,47 +56,108 @@ test('the top bar and the tabs never wrap, from 1024 to 1920 and on a phone', as
   }
 })
 
-test('the cost table: one line per cell, columns apart and no sideways scroll, from 761 to 1920 and on a phone', async ({
+test('the cost table: one line per cell, columns apart and no sideways scroll, from 320 to 1920, with big numbers', async ({
   page,
 }, info) => {
-  // At 1280 px its numbers once touched ("291400,076") and "6.82 min" broke in two.
+  // At 1280 px its numbers once touched ("291400,076") and "6.82 min" broke in two; at 320 px the table
+  // scrolled 35 px, and with the big round also at 360 and 761 (card or1s5tCm).
   const phone = info.project.name === 'phone'
-  // 761 to 900: two columns just above a phone, the narrowest cards on a computer (bug uUYfh266)
-  const widths = phone ? [360, 375, 412] : [761, 764, 768, 800, 900, 1024, 1280, 1366, 1440, 1536, 1920]
-  // The real round's numbers (Claude Haiku, 04/12), wider than the example's: "6.82 min", "400,076".
-  const real = { usd: '0.060285', calls: 291, input_tokens: 356158, output_tokens: 43918, minutes: 6.82 }
+  // 320 to 325: the narrowest phone; 453 to 459: the card passes 380 px, where the short forms end;
+  // 761 to 766: two columns just above a phone, the narrowest cards on a computer (bug uUYfh266)
+  const widths = phone
+    ? [320, 321, 322, 323, 324, 325, 340, 360, 375, 412, 453, 454, 455, 456, 457, 458, 459]
+    : [761, 762, 763, 764, 765, 766, 768, 800, 900, 1024, 1280, 1366, 1440, 1536, 1920]
+  // The real round's numbers (Claude Haiku, 04/12), and the QA's big round, 10× and more: what a card
+  // under 380 px shows (short) and what it keeps for screen readers (full), written out by hand.
+  const rounds = [
+    {
+      name: 'real',
+      cost: { usd: '0.060285', calls: 291, input_tokens: 356158, output_tokens: 43918, minutes: 6.82 },
+      tokens: ['400,076', '400k'],
+      minutes: ['6.82 min', '6.82'],
+    },
+    {
+      name: 'big',
+      cost: { usd: '12.345678', calls: 1291, input_tokens: 12356158, output_tokens: 943918, minutes: 126.82 },
+      tokens: ['13,300,076', '13.3M'],
+      minutes: ['126.82 min', '127'],
+    },
+  ]
+  let cost = rounds[0]!.cost
   await page.route('**/data/results/latest.json', async (r) => {
     const res = (await (await r.fetch()).json()) as { models: { cost_per_round: object }[] }
-    for (const m of res.models) m.cost_per_round = { without: real, with: real }
+    for (const m of res.models) m.cost_per_round = { without: cost, with: cost }
     await r.fulfill({ json: res })
   })
-  for (const width of widths) {
-    await page.setViewportSize({ width, height: 900 })
+  const region = page.getByRole('region', { name: 'Cost per model' })
+  for (const round of rounds) {
+    cost = round.cost
+    await page.setViewportSize({ width: widths[0]!, height: 900 })
     await page.goto('/scoreboard')
     await page.locator('table.cost').waitFor()
     await page.evaluate(() => document.fonts.ready)
-    const cells = await linesOf(page, 'table.cost td, table.cost thead th')
-    expect(
-      cells.filter((c) => c.lines > 1),
-      `${width}px`,
-    ).toEqual([])
-    const m = await page.evaluate(() => {
-      const tab = document.querySelector('table.cost')!
-      let gap = Infinity
-      for (const row of tab.querySelectorAll('tr')) {
-        const boxes = [...row.children].map((c) => {
-          const r = document.createRange()
-          r.selectNodeContents(c)
-          return r.getBoundingClientRect()
-        })
-        for (let i = 1; i < boxes.length; i++) gap = Math.min(gap, boxes[i]!.left - boxes[i - 1]!.right)
-      }
-      const wrap = tab.parentElement!
-      return { gap, scroll: wrap.scrollWidth, width: wrap.clientWidth }
-    })
-    // a card under 380 px sets its columns 8 px apart, a wider one 12 px
-    expect(m.gap, `${width}px: space between columns`).toBeGreaterThanOrEqual(m.width < 380 ? 8 : 12)
-    expect(m.scroll, `${width}px: the table scrolls sideways`).toBeLessThanOrEqual(m.width)
+    for (const width of widths) {
+      const at = `${width}px ${round.name}`
+      await page.setViewportSize({ width, height: 900 })
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      const cells = await linesOf(page, 'table.cost td, table.cost thead th')
+      expect(
+        cells.filter((c) => c.lines > 1),
+        at,
+      ).toEqual([])
+      const m = await page.evaluate(() => {
+        // the text on screen: a figure kept for screen readers only (a 1 px box) is not
+        const seen = (cell: Element) => {
+          const rects: DOMRect[] = []
+          let text = ''
+          const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            if (!n.textContent?.trim() || n.parentElement!.getBoundingClientRect().width <= 1) continue
+            const r = document.createRange()
+            r.selectNodeContents(n)
+            rects.push(...[...r.getClientRects()].filter((x) => x.width > 0 && x.height > 0))
+            text += n.textContent
+          }
+          return {
+            text,
+            left: Math.min(...rects.map((r) => r.left)),
+            right: Math.max(...rects.map((r) => r.right)),
+          }
+        }
+        const tab = document.querySelector('table.cost')!
+        let gap = Infinity
+        for (const row of tab.querySelectorAll('tr')) {
+          const boxes = [...row.children].map(seen)
+          for (let i = 1; i < boxes.length; i++) gap = Math.min(gap, boxes[i]!.left - boxes[i - 1]!.right)
+        }
+        const row = tab.querySelector('tbody tr:not(.grp)')!.children
+        const wrap = tab.parentElement!
+        return {
+          gap,
+          scroll: wrap.scrollWidth,
+          width: wrap.clientWidth,
+          shown: [seen(tab.querySelectorAll('thead th')[3]!).text, seen(row[2]!).text, seen(row[3]!).text],
+        }
+      })
+      // a card under 380 px sets its columns 8 px apart, a wider one 12 px
+      expect(m.gap, `${at}: space between columns`).toBeGreaterThanOrEqual(m.width < 380 ? 8 : 12)
+      expect(m.scroll, `${at}: the table scrolls sideways`).toBeLessThanOrEqual(m.width)
+      // under 380 px: "400k" and "127" under "Min"; wider, the full figures under "Time"
+      const narrow = m.width < 380
+      expect(m.shown, `${at}: what the table shows`).toEqual(
+        narrow ? ['Min', round.tokens[1], round.minutes[1]] : ['Time', round.tokens[0], round.minutes[0]],
+      )
+      // a screen reader always gets the full figures, never the short ones as well
+      await expect(region.getByRole('columnheader', { name: 'Time', exact: true }), at).toHaveCount(1)
+      await expect(
+        region.getByRole('cell', { name: round.tokens[0], exact: true }).first(),
+        at,
+      ).toBeAttached()
+      await expect(
+        region.getByRole('cell', { name: round.minutes[0], exact: true }).first(),
+        at,
+      ).toBeAttached()
+    }
   }
 })
 

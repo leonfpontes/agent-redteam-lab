@@ -33,7 +33,7 @@ import {
 } from '../data/contract'
 import type { FileState } from '../data/load'
 import { useSuite } from '../data/suite'
-import { changePts, int, pct, sdPts, usd } from '../lib/format'
+import { changePts, int, minutesShort, pct, sdPts, tokensShort, usd } from '../lib/format'
 import { AppLink, useRouter, withParams } from '../lib/router'
 import { useTitle } from '../lib/title'
 
@@ -667,6 +667,21 @@ function RanOn({ d }: { d: Discarded }) {
   )
 }
 
+/**
+ * A label or number with a shorter form for a narrow card (styles.css, under 380 px): there the full one stays
+ * for screen readers only and the short one shows; wider, only the full one is there.
+ */
+function Short({ full, short }: { full: string; short: string }) {
+  return (
+    <>
+      <span className="full">{full}</span>
+      <span className="short" aria-hidden="true">
+        {short}
+      </span>
+    </>
+  )
+}
+
 function CostCard({ res }: { res: Results }) {
   const capPct = Math.min(100, Math.round((Number(res.spent_usd) / Number(res.cap_usd)) * 100))
   const paid = res.models.find((m) => m.plan === 'paid')
@@ -685,7 +700,11 @@ function CostCard({ res }: { res: Results }) {
                 <th>Agent</th>
                 <th className="num">Calls</th>
                 <th className="num">Tokens</th>
-                {timed && <th className="num">Time</th>}
+                {timed && (
+                  <th className="num">
+                    <Short full="Time" short="Min" />
+                  </th>
+                )}
                 <th className="num">Billed</th>
               </tr>
             </thead>
@@ -703,8 +722,21 @@ function CostCard({ res }: { res: Results }) {
                     <tr key={v}>
                       <td>{v === 'without' ? 'Without' : 'With'}</td>
                       <td className="num">{int(c.calls)}</td>
-                      <td className="num">{int(c.input_tokens + c.output_tokens)}</td>
-                      {timed && <td className="num">{c.minutes != null ? `${c.minutes} min` : '—'}</td>}
+                      <td className="num">
+                        <Short
+                          full={int(c.input_tokens + c.output_tokens)}
+                          short={tokensShort(c.input_tokens + c.output_tokens)}
+                        />
+                      </td>
+                      {timed && (
+                        <td className="num">
+                          {c.minutes != null ? (
+                            <Short full={`${c.minutes} min`} short={minutesShort(c.minutes)} />
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      )}
                       <td className="num">{usd(c.usd)}</td>
                     </tr>
                   )

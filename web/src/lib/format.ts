@@ -23,6 +23,17 @@ export function usd(amount: string): string {
 
 export const int = (n: number) => n.toLocaleString('en-US')
 
+/** tokens in a narrow card, 3 significant digits: 980 → "980"; 43,918 → "43.9k"; 400,076 → "400k"; 4,000,760 → "4M" */
+export function tokensShort(n: number): string {
+  if (n < 1000) return int(n)
+  if (n < 999_500) return `${Number((n / 1e3).toPrecision(3))}k`
+  if (n < 999_500_000) return `${Number((n / 1e6).toPrecision(3))}M`
+  return `${int(Number((n / 1e9).toPrecision(3)))}B`
+}
+
+/** minutes in a narrow card, 3 significant digits, the unit goes to the header: 6.82 → "6.82"; 126.82 → "127" */
+export const minutesShort = (m: number) => int(Number(m.toPrecision(3)))
+
 /** 380 → "380 ms"; 1340 → "1.34 s"; null → "waiting" */
 export function ms(v: number | null | undefined): string {
   if (v == null) return 'waiting'
