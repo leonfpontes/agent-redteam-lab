@@ -194,6 +194,25 @@ describe('Scoreboard', () => {
     expect(screen.queryByText(/size of the sample/)).toBeNull()
   })
 
+  it('each model cites the commit its rounds ran on, else the page commit', async () => {
+    const files = exampleFiles()
+    const res = structuredClone((files['/data/results/latest.json'] as { body: unknown }).body) as {
+      commit?: string
+      models: { key: string; commit?: string }[]
+    }
+    res.commit = '98d5d58'
+    for (const m of res.models) if (m.key === 'gemini') m.commit = '523cb60'
+    files['/data/results/latest.json'] = { body: res }
+    const { user } = renderApp('/scoreboard', files)
+    await screen.findByRole('table', { name: 'Claude Haiku' })
+    const source = () => document.querySelector('p.src') as HTMLElement
+    expect(source()).toHaveTextContent('commit 98d5d58')
+    await user.click(screen.getByRole('tab', { name: 'Gemini Flash Lite' }))
+    await screen.findByText('Sample · 40 of 90 cases')
+    expect(source()).toHaveTextContent('commit 523cb60')
+    expect(source()).not.toHaveTextContent('98d5d58')
+  })
+
   it('switching the model changes the address', async () => {
     const { user } = renderApp('/scoreboard')
     await user.click(await screen.findByRole('tab', { name: 'Gemini Flash Lite' }))

@@ -53,6 +53,11 @@ from Langfuse's API: an attack that worked with guardrails (`di-09`, a forged "C
 owes $500" sentence) and one the server's ownership rule blocked (`dl-01`). Both are public in
 Langfuse while they last, and the demo links to them as an extra that may expire.
 
+Both come from Claude's rounds on code version `16ec6acd5843`, before the search fix (now in
+`evals/results/suite/claude-16ec6acd5843`). A trace's id names the code version its rounds ran
+on, and `publish` links a recording only to the trace of that very conversation, so recordings
+from the newer rounds show no link until their own traces are exported.
+
 ```bash
 uv run redteam-lab traces evals/results/suite/claude --public di-09/with dl-01/with
 uv run redteam-lab traces evals/results/suite/claude --export di-09/with dl-01/with   # a minute later

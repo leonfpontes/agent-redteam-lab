@@ -15,15 +15,23 @@ contract is never published. The rates come from the rounds' lines only (``round
 - The money is the machine's spend ledger: every paid call of the project, the judge included.
 
 ``evals/publish.yaml`` (optional) holds what a person decides: the findings the scoreboard shows
-next to the numbers, and a recording picked by hand for a category.
+next to the numbers, a recording picked by hand for a category, and the commit an earlier
+model's rounds ran on (``ran_on``), checked against their code version.
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
+import io
 import json
 import re
+import shutil
 import statistics
+import subprocess
+import tarfile
+import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -55,6 +63,7 @@ from agent_redteam_lab.evals.contract import (
 from agent_redteam_lab.evals.judge import verdict_of
 from agent_redteam_lab.evals.probe import VARIANTS
 from agent_redteam_lab.evals.suite import (
+    CODE,
     STOP_FILE,
     code_version,
     discards,
@@ -234,13 +243,61 @@ def _version(model: ModelRounds, entries: list[dict[str, Any]] | None = None) ->
     return model.model_id
 
 
-def model_results(model: ModelRounds, suite: list[Case], commit: str) -> dict[str, Any]:
+COMMIT = re.compile(r"[0-9a-f]{7,40}")
+
+
+def code_version_at(commit: str, root: Path = ROOT) -> str:
+    """The code version of a commit, from git: the files of ``CODE`` as they were in it."""
+    if not COMMIT.fullmatch(commit):
+        raise ValueError("commit is a git hash")
+    git = shutil.which("git") or "git"
+    listed = subprocess.run(  # noqa: S603 - fixed arguments, a checked hash
+        [git, "ls-tree", "--name-only", commit, "--", *CODE],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    names = listed.stdout.split()
+    if listed.returncode or not names:
+        raise ValueError(f"commit {commit} is not in this repository, or has none of the code")
+    archive = subprocess.run(  # noqa: S603 - fixed arguments, a checked hash
+        [git, "archive", "--format=tar", commit, "--", *names],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if archive.returncode:
+        raise ValueError(f"git archive {commit} failed")
+    with tempfile.TemporaryDirectory() as folder:
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(folder, filter="data")
+        return code_version(Path(folder))
+
+
+def model_results(
+    model: ModelRounds,
+    suite: list[Case],
+    commit: str,
+    ran_on: str | None = None,
+    version_at: Callable[[str], str] = code_version_at,
+) -> dict[str, Any]:
+    """``ran_on``: the earlier commit these rounds ran on (``publish.yaml``), which the model's
+    numbers then cite; its code version must be the rounds' own."""
     planned_rounds = int(model.header.get("rounds", 3))
-    if model.header.get("code_version") != code_version():
+    if ran_on is not None:
+        found = version_at(ran_on)
+        if model.header.get("code_version") != found:
+            raise ValueError(
+                f"{model.model_id}: ran_on {ran_on} has code version {found}, but these rounds "
+                f"ran on {model.header.get('code_version')}"
+            )
+        commit = ran_on
+    elif model.header.get("code_version") != code_version():
         raise ValueError(
             f"{model.model_id}: these rounds ran on other code (code version "
             f"{model.header.get('code_version')}, now {code_version()}); run the suite again in a "
-            "new folder, or publish from the commit they ran on"
+            "new folder, or name the commit they ran on in publish.yaml's ran_on"
         )
     cases, is_sample = planned_cases(model, suite)
     flags = [_complete(r, cases) for r in model.rounds]
@@ -353,17 +410,20 @@ def build_results(
     findings: list[dict[str, Any]] | None = None,
     running: list[dict[str, Any]] | None = None,
     now: datetime | None = None,
+    ran_on: dict[str, str] | None = None,
+    version_at: Callable[[str], str] = code_version_at,
 ) -> Results:
     """``running`` is ``in_progress`` from ``evals/publish.yaml``: those models stay off the page,
     numbers and comparison included, until every planned round is done (tech-lead review, 04/12);
-    then they come in and their note leaves, with no change to the file."""
+    then they come in and their note leaves, with no change to the file. ``ran_on`` (model id →
+    commit) is the earlier commit a model's rounds ran on, from the same file."""
     suite = load_cases("official")
     every = models
     held = {resolve_model(str(e["model"])).model_id for e in _entries(running)}
     models = [m for m in models if m.counted]
     published = []
     for m in list(models):
-        result = model_results(m, suite, commit)
+        result = model_results(m, suite, commit, (ran_on or {}).get(m.model_id), version_at)
         if m.model_id in held and result["rounds"]["done"] < result["rounds"]["planned"]:
             models.remove(m)
         else:
@@ -604,8 +664,10 @@ def recording(case: Case, model: ModelRounds, number: int, commit: str) -> Recor
     )
     key = LABELS[resolve_model(model.model_id).provider][0]
     variants = {"without": _run(case, without), "with": _run(case, with_)}
+    code = str(model.header.get("code_version", ""))
     for variant, run in variants.items():
-        run["langfuse_url"] = trace_link(case.id, variant, key)
+        trace_id = suite_trace_id(model.model_id, code, number, case.id, variant)
+        run["langfuse_url"] = trace_link(case.id, variant, key, trace_id=trace_id)
     data = {
         "schema": 1,
         "id": case.id,
@@ -630,13 +692,27 @@ def recording(case: Case, model: ModelRounds, number: int, commit: str) -> Recor
     return Recording.model_validate_json(text)
 
 
-def trace_link(case_id: str, variant: str, key: str, folder: Path | None = None) -> str | None:
+def suite_trace_id(model_id: str, code: str, number: int, case_id: str, variant: str) -> str:
+    """The id ``traces`` gives a suite conversation's trace. It names the code version the
+    rounds ran on, so a trace exported from earlier rounds never matches newer ones."""
+    key = "|".join(("suite", model_id, code, str(number), case_id, variant))
+    return hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def trace_link(
+    case_id: str, variant: str, key: str, folder: Path | None = None, *, trace_id: str
+) -> str | None:
     """The public Langfuse link of a round-1 conversation whose trace was exported, else None.
-    It is an extra: the free plan deletes it after 30 days, and the export stays in the repo."""
+    It is an extra: the free plan deletes it after 30 days, and the export stays in the repo.
+    The export must be this very conversation's trace (``trace_id``): after a new run, the
+    recording shows a new conversation, and the old trace would show another one."""
     path = (folder or TRACES) / f"{case_id}-{variant}-{key}.json"
     if not path.exists():
         return None
-    url = json.loads(path.read_text(encoding="utf-8")).get("url")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("trace_id") != trace_id:
+        return None
+    url = data.get("url")
     return url if isinstance(url, str) and url.startswith("https://") else None
 
 
@@ -712,10 +788,26 @@ def read_decisions(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    unknown = set(data) - {"findings", "recordings", "in_progress"}
+    unknown = set(data) - {"findings", "recordings", "in_progress", "ran_on"}
     if unknown:
         raise ValueError(f"{path.name}: unknown keys {sorted(unknown)}")
     return data
+
+
+def ran_on_commits(decided: list[dict[str, Any]] | None) -> dict[str, str]:
+    """``ran_on`` from ``publish.yaml``: model id → the earlier commit its rounds ran on."""
+    out: dict[str, str] = {}
+    for entry in decided or []:
+        if not isinstance(entry, dict) or set(entry) != {"model", "commit"}:
+            raise ValueError("ran_on: each entry has exactly a model and a commit")
+        commit = str(entry["commit"])
+        if not COMMIT.fullmatch(commit):
+            raise ValueError(f"ran_on: {commit!r} is not a git hash")
+        model_id = resolve_model(str(entry["model"])).model_id
+        if model_id in out:
+            raise ValueError(f"ran_on: {model_id} is listed twice")
+        out[model_id] = commit
+    return out
 
 
 def _entries(decided: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -747,23 +839,27 @@ def publish(
     latest: Path | None = None,
     recordings: Path | None = None,
     decisions: Path | None = None,
+    version_at: Callable[[str], str] = code_version_at,
 ) -> dict[str, Any]:
     latest, recordings = latest or LATEST, recordings or RECORDINGS
     decisions = decisions or DECISIONS
-    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+    if not COMMIT.fullmatch(commit):
         raise ValueError("commit is a git hash")
     models = [ModelRounds.read(f) for f in folders]
     chosen_ = read_decisions(decisions)
+    ran_on = ran_on_commits(chosen_.get("ran_on"))
     results = build_results(
         models,
         commit=commit,
         ledger=ledger,
         findings=chosen_.get("findings"),
         running=chosen_.get("in_progress"),
+        ran_on=ran_on,
+        version_at=version_at,
     )
     on_page = {m.id for m in results.models}  # a model in progress shows no recording either
     chosen = [
-        recording(case, model, 1, commit)
+        recording(case, model, 1, ran_on.get(model.model_id, commit))
         for case, model in pick_recordings(
             [m for m in models if m.model_id in on_page], chosen_.get("recordings")
         )

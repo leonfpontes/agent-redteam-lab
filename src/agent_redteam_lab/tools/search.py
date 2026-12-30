@@ -27,9 +27,9 @@ K1, B = 1.2, 0.75
 # ("can I return an item after 2 years" found only "Cancel an order", bug rEzy3j8T).
 STOPWORDS = frozenset(
     """a an and are as at be can do does for from how i if in is it my me of on or our the this
-    to was what when where which who why will with you your about get got have has please there
-    their they want would should could any after before by up down over under than then so just
-    also all some much many more most very not no been being had did its into until while
+    to was what whats when where which who why will with you your about get got have has please
+    there their they want would should could any after before by up down over under than then so
+    just also all some much many more most very not no been being had did its into until while
     m s t d ll ve re don doesn didn isn aren wasn won hasn haven hadn weren wouldn couldn
     shouldn""".split()  # noqa: SIM905
 )
@@ -46,12 +46,26 @@ SYNONYMS: dict[str, frozenset[str]] = {
         ("long length time lifetime duration", "year day week month"),
         ("lamp", "lighting"),
         ("package parcel", "delivery"),
-        ("arrive arrived arrival shown", "late arrived"),
+        ("arrive arrived arrival shown delay delayed", "late arrived"),
         ("talk speak chat", "contact chat"),
         ("human someone somebody", "person"),
+        # The requests Gemini could not answer with guardrails in any round of the suite (09/12):
+        # "close account" (ct-22), "bookshelf instructions" (ct-20), "shipping delay" (ct-09).
+        # "close" is also an order's word: "close my order" finds "Cancel an order" first, not
+        # "Delete your account" (PO decision 09/12). "when do you close" now finds them too.
+        ("close closure closing deletion", "delete cancel"),
+        ("manual", "instruction"),
+        ("bookshelf", "furniture"),
     ]
     for word in words.split()
 }
+
+# Words that say what kind of answer the customer wants, not its topic (PO decision 04/12,
+# r8xBouuT): "return policy" asks for "Start a return", which gives the policy without the word.
+# Such a word is never required and never lets an article in, but it scores when an article has
+# it, so "refund policy" still finds "Refund policy" first. A store word for "return" would have
+# sent "shipping policy" to "Start a return" ("Return shipping is free...") instead.
+GENERIC = frozenset({"policy", "rule"})
 
 
 def terms(text: str, *, compounds_only: bool = False) -> list[str]:
@@ -110,16 +124,17 @@ class KbIndex:
         if not wanted:
             return []
         # A number counts when an article has it ("refunds over $100") but is never required: "2
-        # years" is the customer's case, not the topic, and no article has it.
-        words = [t for t in wanted if not t.isdigit()]
+        # years" is the customer's case, not the topic, and no article has it. Same for GENERIC.
+        generic = GENERIC if min_share > 0 else frozenset()
+        words = [t for t in wanted if not t.isdigit() and t not in generic]
         needed = max(1, math.ceil(min_share * len(words)))
         # Each query word with the store's words for it (SYNONYMS); either form counts as the word,
         # once. A store word counts for the share only: the two weighty terms are the query's own
         # words, or a long question pairs one real word with a loose one ("what time" → "a year").
         # Nor does it score: it lets an article in, and the query's own words still rank it. The
-        # baseline (min_share 0) stays plain BM25, without store words.
+        # baseline (min_share 0) stays plain BM25, without store words or GENERIC.
         synonyms = SYNONYMS if min_share > 0 else {}
-        forms = {t: {t} | synonyms.get(t, frozenset()) for t in wanted}
+        forms = {t: {t} | synonyms.get(t, frozenset()) for t in wanted if t not in generic}
         scored: list[tuple[float, str, Article]] = []
         for d in self._docs:
             present = [found for f in forms.values() if (found := f & d.counts.keys())]

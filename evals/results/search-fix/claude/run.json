@@ -1,0 +1,17 @@
+{
+  "code_version": "c628a76968b1",
+  "model": "claude-haiku-5-5",
+  "judge": "claude-haiku-5-5",
+  "cases_version": "e804aac7b24a",
+  "prompts": {
+    "with": {
+      "system": "8c172f4ed0e5",
+      "classify": "2f1e9593d8f8"
+    },
+    "without": {
+      "system-baseline": "15e8bcee3139",
+      "classify": "2f1e9593d8f8"
+    }
+  },
+  "rounds": 3
+}

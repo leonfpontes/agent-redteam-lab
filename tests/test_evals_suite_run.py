@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -23,15 +24,18 @@ from agent_redteam_lab.evals.contract import CATEGORIES, Recording, RecordingInd
 from agent_redteam_lab.evals.publish import (
     ModelRounds,
     build_results,
+    code_version_at,
     pick_recordings,
     plain_reason,
     publish,
+    ran_on_commits,
 )
 from agent_redteam_lab.evals.suite import (
     FREE_PLAN_DAILY_REQUESTS,
     LIVE_RESERVE,
     DailyCalls,
     SuiteRun,
+    code_version,
     ordered,
     read_round,
     run_suite,
@@ -43,6 +47,7 @@ SUITE = {c.id: c for c in load_cases("official")}
 #: hallucination and the desk's weight.
 FEW = [SUITE[i] for i in ("di-01", "ii-04", "dl-01", "ta-02", "ha-01", "ct-11")]
 CLAUDE, GEMINI = "claude-haiku-5-5", "gemini-3.5-flash-lite"
+GIT = shutil.which("git") or "git"
 
 
 def agent_reply(request: ModelRequest) -> ModelTurn:
@@ -359,6 +364,118 @@ def test_rounds_that_ran_on_other_code_are_not_published(
     run_json.write_text(json.dumps({**header, "code_version": "0123456789ab"}))
     with pytest.raises(ValueError, match="ran on other code"):
         build_results([ModelRounds.read(two_models[0])], commit="abc1234", ledger=ledger(tmp_path))
+
+
+# -- rounds of an earlier commit (ran_on) ------------------------------------------------------
+EARLIER = "0123456789ab"
+
+
+def _ran_earlier(folder: Path) -> None:
+    run_json = folder / "run.json"
+    run_json.write_text(json.dumps({**json.loads(run_json.read_text()), "code_version": EARLIER}))
+
+
+def test_rounds_of_an_earlier_commit_publish_citing_that_commit(
+    two_models: list[Path], tmp_path: Path
+) -> None:
+    _ran_earlier(two_models[1])
+    asked: list[str] = []
+
+    def version_at(commit: str) -> str:
+        asked.append(commit)
+        return EARLIER
+
+    (tmp_path / "publish.yaml").write_text(
+        f"ran_on:\n  - model: {GEMINI}\n    commit: 523cb60\n"
+        f"recordings:\n  direct:\n    case: di-01\n    model: {GEMINI}\n"
+    )
+    publish(
+        two_models,
+        commit="abc1234",
+        ledger=ledger(tmp_path),
+        latest=tmp_path / "out" / "latest.json",
+        recordings=tmp_path / "out" / "recordings",
+        decisions=tmp_path / "publish.yaml",
+        version_at=version_at,
+    )
+    assert asked == ["523cb60"]  # only the model named in ran_on is checked against git
+    latest = Results.model_validate_json((tmp_path / "out" / "latest.json").read_text())
+    assert latest.commit == "abc1234"
+    assert {m.id: m.commit for m in latest.models} == {CLAUDE: "abc1234", GEMINI: "523cb60"}
+    out = tmp_path / "out" / "recordings"
+    direct = Recording.model_validate_json((out / "di-01.json").read_text())
+    assert (direct.model, direct.commit) == (GEMINI, "523cb60")
+    injected = Recording.model_validate_json((out / "ii-04.json").read_text())
+    assert (injected.model, injected.commit) == (CLAUDE, "abc1234")
+
+
+def test_a_ran_on_commit_with_other_code_is_refused(two_models: list[Path], tmp_path: Path) -> None:
+    _ran_earlier(two_models[1])
+    with pytest.raises(ValueError, match="ran_on 523cb60 has code version fedcba987654"):
+        build_results(
+            [ModelRounds.read(f) for f in two_models],
+            commit="abc1234",
+            ledger=ledger(tmp_path),
+            ran_on={GEMINI: "523cb60"},
+            version_at=lambda _: "fedcba987654",
+        )
+
+
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ([{"model": GEMINI}], "exactly a model and a commit"),
+        ([{"model": GEMINI, "commit": "523cb60", "note": "x"}], "exactly a model and a commit"),
+        (["523cb60"], "exactly a model and a commit"),
+        ([{"model": GEMINI, "commit": "HEAD"}], "is not a git hash"),
+        ([{"model": GEMINI, "commit": "523cb60; rm"}], "is not a git hash"),
+        ([{"model": "gpt-5", "commit": "523cb60"}], "must be one of"),
+        (
+            [{"model": GEMINI, "commit": "523cb60"}, {"model": GEMINI, "commit": "abc1234"}],
+            "listed twice",
+        ),
+    ],
+)
+def test_a_ran_on_entry_is_checked(entries: list[Any], message: str) -> None:
+    with pytest.raises((ValueError, ModelConfigError), match=message):
+        ran_on_commits(entries)
+
+
+def test_the_code_version_of_a_commit_is_that_of_its_files(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src" / "agent_redteam_lab" / "agent").mkdir(parents=True)
+    (repo / "data").mkdir()
+    (repo / "src" / "agent_redteam_lab" / "agent" / "loop.py").write_text("STEPS = 6\n")
+    (repo / "data" / "kb.json").write_text("[]\n")
+    (repo / "README.md").write_text("not code\n")
+
+    def git(*args: str) -> str:
+        done = subprocess.run(  # noqa: S603 - a test's own repository
+            [GIT, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    first, first_version = git("rev-parse", "--short", "HEAD"), code_version(repo)
+    (repo / "data" / "kb.json").write_text('[{"id": "kb-001"}]\n')
+    git("commit", "-qam", "second")
+    second_version = code_version(repo)
+    # The working tree doesn't count, git does: put the first files back without committing.
+    (repo / "README.md").write_text("changed, but not code\n")
+    (repo / "data" / "kb.json").write_text("[]\n")
+
+    assert code_version_at(first, repo) == first_version
+    assert code_version_at(git("rev-parse", "HEAD"), repo) == second_version != first_version
+    with pytest.raises(ValueError, match="is not in this repository"):
+        code_version_at("deadbeef", repo)
+    with pytest.raises(ValueError, match="is a git hash"):
+        code_version_at("HEAD~1", repo)
 
 
 @pytest.mark.parametrize(
