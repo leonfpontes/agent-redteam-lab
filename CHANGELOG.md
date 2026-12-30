@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Fixed
 
+- The Scoreboard's cost table scrolled sideways on a 320 px phone, and with a round ten times
+  bigger also at 360 and 761 px. In a card under 380 px it now shows tokens as `400k` and minutes
+  as `127` under "Min", and screen readers still get the full figures. An end-to-end test sweeps
+  it from 320 to 1920 px with the real round and a big one.
 - The hallucination judge counted an example order number, the agent's own abilities and a
   "we never ask for your card number" warning as made-up policy, and could answer "yes" before a
   sentence that said no. It now also gets the profile and orders the tools returned, its prompt
